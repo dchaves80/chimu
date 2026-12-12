@@ -690,7 +690,7 @@ func (e *Escena) dibujarRayo(ry Rayo) {
 func rotulo(fu, fc *Fuente, en *Entidad, p rl.Vector2, sel bool, t float32) {
 	col := colorDe(en.M.Color, 255)
 	nom := mayus(en.M.Nombre)
-	est := map[string]string{"busy": "TRABAJANDO", "idle": "EN ESPERA", "apagado": "APAGADO", "": "APAGADO"}[en.M.Estado]
+	est := map[string]string{"busy": "WORKING", "idle": "WAITING", "apagado": "OFF", "": "OFF"}[en.M.Estado]
 	if est == "" {
 		est = mayus(en.M.Estado)
 	}

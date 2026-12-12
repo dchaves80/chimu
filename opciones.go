@@ -28,7 +28,7 @@ type Opciones struct {
 var contrastes = []struct {
 	Nombre string
 	Gamma  float32
-}{{"Sin refuerzo", 1}, {"Poco", 0.8}, {"Medio", 0.62}, {"Mucho", 0.45}}
+}{{"None", 1}, {"Low", 0.8}, {"Medium", 0.62}, {"High", 0.45}}
 
 const fsTexto = `#version 330
 in vec2 fragTexCoord;
@@ -76,10 +76,10 @@ var brillos = []struct {
 	Nombre string
 	C      rl.Color
 }{
-	{"Tenue", rl.Color{0xc4, 0xc0, 0xd2, 255}},
+	{"Dim", rl.Color{0xc4, 0xc0, 0xd2, 255}},
 	{"Normal", rl.Color{0xe4, 0xe1, 0xf0, 255}},
-	{"Fuerte", rl.Color{0xf6, 0xf4, 0xfc, 255}},
-	{"Blanco puro", rl.Color{0xff, 0xff, 0xff, 255}},
+	{"Bright", rl.Color{0xf6, 0xf4, 0xfc, 255}},
+	{"Pure white", rl.Color{0xff, 0xff, 0xff, 255}},
 }
 
 func opcionesPorDefecto() Opciones {
@@ -152,7 +152,7 @@ func (a *App) cambiarOpciones(o Opciones) {
 // ---------- el panel ----------
 
 func (a *App) botonOpciones(x, y float32) float32 {
-	s := "⚙ OPCIONES  ALT+O"
+	s := "⚙ OPTIONS  ALT+O"
 	w := a.fUIc.Medir(s) + 24
 	r := rl.Rectangle{X: x - w, Y: y, Width: w, Height: 30}
 	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
@@ -173,7 +173,7 @@ func (a *App) panelOpciones(W, H float32) {
 	rl.DrawRectangle(0, 0, int32(W), int32(H), rl.Color{0, 0, 0, 150})
 	pw, ph := float32(860), float32(700)
 	x, y := float32(int(W/2-pw/2)), float32(int(H/2-ph/2))
-	in := panel(a.fUI, x, y, pw, ph, "OPCIONES // CONSOLAS", cianNeon, a.t)
+	in := panel(a.fUI, x, y, pw, ph, "OPTIONS // CONSOLES", cianNeon, a.t)
 	f := a.fUI
 	o := a.opc
 	cambio := false
@@ -200,13 +200,13 @@ func (a *App) panelOpciones(W, H float32) {
 		}
 		return no
 	}
-	fila(0, "Tamaño de letra · de a una", fmt.Sprint(o.Tam), func() { o.Tam = clampI(o.Tam-1, 12, 36) }, func() { o.Tam = clampI(o.Tam+1, 12, 36) })
-	fila(1, "Tamaño de letra · mosaico", fmt.Sprint(o.TamMosaico), func() { o.TamMosaico = clampI(o.TamMosaico-1, 12, 32) }, func() { o.TamMosaico = clampI(o.TamMosaico+1, 12, 32) })
-	fila(2, "Letra", letras[o.Letra].Nombre, func() { o.Letra = (o.Letra + len(letras) - 1) % len(letras) }, func() { o.Letra = (o.Letra + 1) % len(letras) })
-	fila(3, "Grosor", sino(o.Negrita, "Negrita", "Normal"), func() { o.Negrita = !o.Negrita }, func() { o.Negrita = !o.Negrita })
-	fila(4, "Bordes de la letra", sino(o.Nitida, "Nítidos", "Suaves"), func() { o.Nitida = !o.Nitida }, func() { o.Nitida = !o.Nitida })
-	fila(5, "Brillo del texto", brillos[o.Brillo].Nombre, func() { o.Brillo = clampI(o.Brillo-1, 0, len(brillos)-1) }, func() { o.Brillo = clampI(o.Brillo+1, 0, len(brillos)-1) })
-	fila(6, "Contraste del borde", contrastes[o.Contraste].Nombre, func() { o.Contraste = clampI(o.Contraste-1, 0, len(contrastes)-1) }, func() { o.Contraste = clampI(o.Contraste+1, 0, len(contrastes)-1) })
+	fila(0, "Font size · single", fmt.Sprint(o.Tam), func() { o.Tam = clampI(o.Tam-1, 12, 36) }, func() { o.Tam = clampI(o.Tam+1, 12, 36) })
+	fila(1, "Font size · grid", fmt.Sprint(o.TamMosaico), func() { o.TamMosaico = clampI(o.TamMosaico-1, 12, 32) }, func() { o.TamMosaico = clampI(o.TamMosaico+1, 12, 32) })
+	fila(2, "Font", letras[o.Letra].Nombre, func() { o.Letra = (o.Letra + len(letras) - 1) % len(letras) }, func() { o.Letra = (o.Letra + 1) % len(letras) })
+	fila(3, "Weight", sino(o.Negrita, "Bold", "Normal"), func() { o.Negrita = !o.Negrita }, func() { o.Negrita = !o.Negrita })
+	fila(4, "Glyph edges", sino(o.Nitida, "Sharp", "Smooth"), func() { o.Nitida = !o.Nitida }, func() { o.Nitida = !o.Nitida })
+	fila(5, "Text brightness", brillos[o.Brillo].Nombre, func() { o.Brillo = clampI(o.Brillo-1, 0, len(brillos)-1) }, func() { o.Brillo = clampI(o.Brillo+1, 0, len(brillos)-1) })
+	fila(6, "Edge contrast", contrastes[o.Contraste].Nombre, func() { o.Contraste = clampI(o.Contraste-1, 0, len(contrastes)-1) }, func() { o.Contraste = clampI(o.Contraste+1, 0, len(contrastes)-1) })
 
 	// muestra, con la fuente de la vista de a una
 	my := in.Y + 14 + 7*52 + 10
@@ -218,15 +218,15 @@ func (a *App) panelOpciones(W, H float32) {
 	lx, ly := in.X+30, my+12
 	lx, ly = float32(int(lx)), float32(int(ly))
 	conContraste(gammaTexto, func() {
-		ft.Texto("● Así se ven las consolas: ¿cómo va el POC 6? ñandú ✓", lx, ly, fgDef)
+		ft.Texto("● This is how the consoles look: how is it going? ñandú ✓", lx, ly, fgDef)
 		ft.Texto("❯ ", lx, ly+float32(int(ch*1.4)), fgDef)
 		sug := rl.Color{uint8((int(fgDef.R)*4 + int(bgDef.R)*6) / 10), uint8((int(fgDef.G)*4 + int(bgDef.G)*6) / 10), uint8((int(fgDef.B)*4 + int(bgDef.B)*6) / 10), 255}
-		ft.Texto("abrime los sonidos del POC 6 (sugerencia)", lx+ft.Medir("❯ "), ly+float32(int(ch*1.4)), sug)
+		ft.Texto("open the latest build (suggestion)", lx+ft.Medir("❯ "), ly+float32(int(ch*1.4)), sug)
 		ft.Texto("✻ Cogitated for 2s · done 7:37 PM", lx, ly+float32(int(ch*2.8)), rl.Color{0xff, 0x9b, 0xec, 255})
 		ft.Texto("⏵⏵ auto mode on (shift+tab to cycle)", lx, ly+float32(int(ch*4.2)), rl.Color{0xff, 0xe7, 0x8a, 255})
 	})
 
-	a.fUIc.Texto("SE GUARDA SOLO  ·  ALT+O O ESC PARA CERRAR", in.X+20, in.Y+in.Height-34, tenue)
+	a.fUIc.Texto("SAVED AUTOMATICALLY  ·  ALT+O OR ESC TO CLOSE", in.X+20, in.Y+in.Height-34, tenue)
 	if a.flecha(in.X+in.Width-60, in.Y+in.Height-44, "✕") {
 		a.opcAbierta = false
 	}

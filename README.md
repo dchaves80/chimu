@@ -4,6 +4,8 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 *Chimu* (チーム) es "equipo" en japonés. Cada agente es una **entidad de energía** en 3D que late, se mueve y reacciona a lo que hace, y tiene su **consola real** adentro de la app: hablás con ellos ahí mismo, sin tmux ni ventanas sueltas.
 
+La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
+
 ## Qué hace hoy
 - **Consolas embebidas.** Cada rol corre su `claude` en una pty dentro de la app (creack/pty + charmbracelet/x/vt), dibujada celda por celda. Mouse y foco llegan al programa, repetición de teclas propia, títulos filtrados antes del emulador, texto atenuado, cajas y bloques dibujados a mano para que empalmen.
 - **El núcleo.** Cada agente es una entidad (shader de núcleo vivo, anillos, armazón propio, partículas, bloom) que reacciona a su estado (`claude agents --json`), a su transcripción y a lo que escribe su consola: escaneo al leer, chispas al editar, descarga al correr comandos, satélite al lanzar subagentes, remolino al pensar. Los mensajes entre agentes viajan como rayos en arco.
@@ -12,12 +14,12 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 ## Uso
     go build -o chimu .
-    chimu                      # la casa: el orquestador solo, latiendo, y el listado de proyectos
+    chimu                      # la casa (HOME): el Manager solo, latiendo, y el listado de proyectos
     chimu <proyecto> [--nuevo] # entra directo a un proyecto
 
-**La casa.** Al abrir aparece el orquestador de la casa con el listado de las carpetas de `~/Work` (o `CHIMU_BASE`). Un clic en un proyecto con equipo entra; uno sin equipo se lo pasa al orquestador para la **inducción**: estudia la carpeta, propone el equipo y, cuando lo aprobás, escribe `.claude/chimu.json`, las secciones de cada rol en el `CLAUDE.md`, la memoria de cada uno (`equipo/<rol>.md`), los pedidos y la bitácora, y entra.
+**La casa (HOME).** Al abrir aparece el **Manager**, el administrador de proyectos, con el listado de las carpetas de `~/Work` (o `CHIMU_BASE`). Un clic en un proyecto con equipo entra; uno sin equipo se lo pasa al Manager para la **inducción**: estudia la carpeta, propone el equipo y, cuando lo aprobás, escribe `.claude/chimu.json`, las secciones de cada rol en el `CLAUDE.md`, la memoria de cada uno (`equipo/<rol>.md`), los pedidos y la bitácora, y entra.
 
-**Al entrar** toma el mando el orquestador del proyecto (su propia sesión y memoria) y los roles se encienden uno por uno: una chispa sale del orquestador y se convierte en el rol. **◀ CASA** vuelve.
+**Al entrar** toma el mando el orquestador del proyecto (su propia sesión y memoria) y los roles se encienden uno por uno: una chispa sale del orquestador y se convierte en el rol. **◀ HOME** vuelve.
 
 **Órdenes** (las usan los orquestadores desde su consola, con la app abierta):
 

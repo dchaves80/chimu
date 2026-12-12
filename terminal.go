@@ -301,13 +301,13 @@ func (t *Terminal) Dibujar(f, fb *Fuente, x, y float32, enfocada bool, acento rl
 		}
 	}
 	if t.desplaz > 0 {
-		s := "▲ HISTORIAL −" + itoa(t.desplaz)
+		s := "▲ SCROLLBACK −" + itoa(t.desplaz)
 		w := f.Medir(s) + 16
 		rl.DrawRectangle(int32(x+float32(W)-w-8), int32(y+4), int32(w), int32(ch+4), rl.Color{acento.R, acento.G, acento.B, 50})
 		f.Texto(s, x+float32(W)-w, y+6, acento)
 	}
 	if !t.viva.Load() {
-		msg := "◢ PROCESO DETENIDO — ENTER PARA REABRIR"
+		msg := "◢ PROCESS STOPPED — PRESS ENTER TO RESTART"
 		if t.salio != "" {
 			msg += "  (" + t.salio + ")"
 		}

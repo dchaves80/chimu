@@ -65,7 +65,7 @@ func archivoEquipo(proy string) string {
 func leerConfig(proy string) (*Config, error) {
 	arch := archivoEquipo(proy)
 	if arch == "" {
-		return nil, fmt.Errorf("el proyecto no tiene equipo de Chimu: falta .claude/chimu.json")
+		return nil, fmt.Errorf("this project has no Chimu team: .claude/chimu.json is missing")
 	}
 	b, err := os.ReadFile(arch)
 	if err != nil {
@@ -101,7 +101,7 @@ func carpetaProyecto(arg string) (string, error) {
 		p = filepath.Join(os.Getenv("HOME"), "Work", arg)
 	}
 	if st, err := os.Stat(p); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("no encuentro el proyecto «%s»", arg)
+		return "", fmt.Errorf("project «%s» not found", arg)
 	}
 	return filepath.Abs(p)
 }
@@ -282,7 +282,7 @@ type Pedido struct{ N, Fecha, Quien, Que, Estado string }
 func NuevoVigia(proy string, c *Config, orq string) *Vigia {
 	v := &Vigia{proy: proy, conf: c, visto: map[string]bool{}, pids: map[string]string{}, orq: orq}
 	leerJSON(c.Estado("pids.json"), &v.pids)
-	v.Miembros = append(v.Miembros, &Miembro{ID: "orquestador", Nombre: "Orquestador", ModeloTx: "Opus 5.5", Color: colorRol("naranja"), Sesion: orq})
+	v.Miembros = append(v.Miembros, &Miembro{ID: "orquestador", Nombre: "Orchestrator", ModeloTx: "Opus 5.5", Color: colorRol("naranja"), Sesion: orq})
 	for _, r := range c.Roles {
 		v.Miembros = append(v.Miembros, &Miembro{ID: r.ID, Nombre: r.Nombre, ModeloTx: r.ModeloTx, Color: colorRol(r.Color), Sesion: c.ID + "-" + r.ID})
 	}

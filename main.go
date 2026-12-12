@@ -82,9 +82,9 @@ func tiene(args []string, flag string) bool {
 func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("uso: chimu                       abre la casa: el orquestador y los proyectos")
-		fmt.Println("     chimu <proyecto> [--nuevo]  entra directo a un proyecto")
-		fmt.Println("     chimu proyectos | estado | abrir <ruta> | casa | sumar <rol> | sacar <rol>")
+		fmt.Println("usage: chimu                       opens home: the Manager and your projects")
+		fmt.Println("       chimu <project> [--nuevo]   opens a project directly")
+		fmt.Println("       chimu proyectos | estado | abrir <path> | casa | sumar <role> | sacar <role>")
 		return
 	}
 	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
@@ -236,9 +236,9 @@ func (a *App) cuadro() {
 	a.barraSuperior(W, top, evs)
 
 	// escena
-	tituloNucleo := "NÚCLEO // " + mayus(a.conf.Titulo)
+	tituloNucleo := "CORE // " + mayus(a.conf.Titulo)
 	if a.casa {
-		tituloNucleo = "NÚCLEO // CASA"
+		tituloNucleo = "CORE // HOME"
 	}
 	in := panel(a.fUI, a.areaEsc.X, a.areaEsc.Y, a.areaEsc.Width, a.areaEsc.Height, tituloNucleo, rojoNeon, a.t)
 	tex := a.esc.Dibujar(int32(in.Width), int32(in.Height+10), a.sel, a.fUI, a.fUIc)
@@ -278,7 +278,7 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 	a.fTit.Texto("◢◤ CHIMU チーム", x+g, 13, rl.Color{0, 240, 255, 160})
 	x += a.fTit.Texto("◢◤ CHIMU チーム", x, 13, rojoNeon) + 18
 	if a.casa {
-		a.fUI.Texto("//  CASA", x, 19, textoUI)
+		a.fUI.Texto("//  HOME", x, 19, textoUI)
 	} else {
 		x += a.botonCasa(x, 11) + 16
 		a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI)
@@ -293,7 +293,7 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 			linea++
 		}
 	}
-	s := fmt.Sprintf("%d EN LÍNEA  ·  %d TRABAJANDO", linea, trab)
+	s := fmt.Sprintf("%d ONLINE  ·  %d WORKING", linea, trab)
 	cx := W/2 - a.fUI.Medir(s)/2
 	a.fUI.Texto(s, cx, 19, cianNeon)
 	hora := time.Now().Format("15:04:05")
@@ -306,7 +306,7 @@ func (a *App) pie(W, H, h float32, git []string) {
 	y := H - h
 	rl.DrawRectangle(0, int32(y), int32(W), int32(h), rl.Color{8, 0, 6, 255})
 	rl.DrawRectangle(0, int32(y), int32(W), 1, rl.Color{255, 0, 64, 120})
-	ay := "ALT+1…9 AGENTE   ALT+G MOSAICO   CTRL+SHIFT+V PEGAR   ARRASTRAR: COPIAR   RUEDA: HISTORIAL   ALT+O OPCIONES   F11 PANTALLA"
+	ay := "ALT+1…9 AGENT   ALT+G GRID   CTRL+SHIFT+V PASTE   DRAG: COPY   WHEEL: SCROLLBACK   ALT+O OPTIONS   F11 FULLSCREEN"
 	a.fUIc.Texto(ay, 16, y+8, tenue)
 	if len(git) > 0 {
 		s := "⎇ " + git[0]
@@ -324,7 +324,7 @@ func (a *App) nombreDe(id string) (string, rl.Color) {
 }
 
 func (a *App) senales(r rl.Rectangle, evs []Evento) {
-	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "SEÑALES", cianNeon, a.t)
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "SIGNALS", cianNeon, a.t)
 	f := a.fUIc
 	lh := float32(f.Tam) + 4
 	y := in.Y + in.Height
@@ -389,7 +389,7 @@ func estadoUltimo(e string) string {
 }
 
 func (a *App) pedidos(r rl.Rectangle, ps []Pedido) {
-	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "PEDIDOS", rl.Color{255, 159, 67, 255}, a.t)
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "REQUESTS", rl.Color{255, 159, 67, 255}, a.t)
 	f := a.fUIc
 	lh := float32(f.Tam) + 4
 	y := in.Y
@@ -477,9 +477,9 @@ func (a *App) terminales(r rl.Rectangle) {
 		}
 		x += w + 8
 	}
-	modo := "◫ MOSAICO"
+	modo := "◫ GRID"
 	if a.mosaico {
-		modo = "▣ UNO"
+		modo = "▣ SINGLE"
 	}
 	mw := a.fUI.Medir(modo) + 24
 	mr := rl.Rectangle{X: r.X + r.Width - mw, Y: r.Y, Width: mw, Height: 30}
@@ -788,11 +788,11 @@ func (a *App) vigilarOrquestador(dt float32) {
 	a.vig.mu.Unlock()
 	if est != "apagado" && est != "" {
 		a.orqFuera = 0
-		t.Aviso = "◢ EL ORQUESTADOR ESTÁ ABIERTO EN OTRA TERMINAL — CERRALA Y APARECE ACÁ"
+		t.Aviso = "◢ THE ORCHESTRATOR IS OPEN IN ANOTHER TERMINAL — CLOSE IT AND IT SHOWS UP HERE"
 		return
 	}
 	a.orqFuera += dt
-	t.Aviso = "◢ TRAYENDO AL ORQUESTADOR…"
+	t.Aviso = "◢ BRINGING THE ORCHESTRATOR IN…"
 	if a.orqFuera > 5 { // cerrado hace 5 s: se retoma su sesión
 		t.Aviso = ""
 		t.Arrancar()
