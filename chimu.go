@@ -24,12 +24,38 @@ import (
 
 // ---------- dónde viven las cosas ----------
 
-// dirBase: la carpeta de los proyectos (CHIMU_BASE o ~/Work).
+// dirBase: la carpeta de los proyectos: CHIMU_BASE, o ~/Work si existe, o
+// ~/Chimu (que se crea vacía, así el Manager siempre tiene dónde estar).
 func dirBase() string {
 	if b := os.Getenv("CHIMU_BASE"); b != "" {
+		os.MkdirAll(b, 0o755)
 		return b
 	}
-	return filepath.Join(os.Getenv("HOME"), "Work")
+	if w := filepath.Join(os.Getenv("HOME"), "Work"); fileExists(w) {
+		return w
+	}
+	c := filepath.Join(os.Getenv("HOME"), "Chimu")
+	os.MkdirAll(c, 0o755)
+	return c
+}
+
+// proyectos de otro lado: los que se abrieron fuera de la base quedan
+// recordados en ~/.config/chimu/proyectos.json para el listado.
+func rutaExtras() string { return filepath.Join(dirConfigChimu(), "proyectos.json") }
+
+func recordarProyecto(p string) {
+	if filepath.Dir(p) == dirBase() {
+		return
+	}
+	var ex []string
+	leerJSON(rutaExtras(), &ex)
+	for _, x := range ex {
+		if x == p {
+			return
+		}
+	}
+	os.MkdirAll(dirConfigChimu(), 0o755)
+	guardarJSON(rutaExtras(), append(ex, p))
 }
 
 func dirConfigChimu() string {
@@ -60,16 +86,24 @@ type InfoProyecto struct {
 }
 
 func listarProyectos(base string) []InfoProyecto {
-	ents, err := os.ReadDir(base)
-	if err != nil {
-		return nil
+	var rutas []string
+	if ents, err := os.ReadDir(base); err == nil {
+		for _, e := range ents {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				rutas = append(rutas, filepath.Join(base, e.Name()))
+			}
+		}
+	}
+	var ex []string
+	leerJSON(rutaExtras(), &ex)
+	for _, x := range ex {
+		if fileExists(x) && filepath.Dir(x) != base {
+			rutas = append(rutas, x)
+		}
 	}
 	var out []InfoProyecto
-	for _, e := range ents {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		p := InfoProyecto{Nombre: e.Name(), Ruta: filepath.Join(base, e.Name()), Titulo: e.Name()}
+	for _, ruta := range rutas {
+		p := InfoProyecto{Nombre: filepath.Base(ruta), Ruta: ruta, Titulo: filepath.Base(ruta)}
 		if arch := archivoEquipo(p.Ruta); arch != "" {
 			var c Config
 			if b, err := os.ReadFile(arch); err == nil && json.Unmarshal(b, &c) == nil {
@@ -118,6 +152,8 @@ func sistemaCasa(base string) string {
 		"`equipo/<id>.md` para cada rol y `equipo/orquestador.md`, con un encabezado (es la memoria de cada uno); y los archivos de pedidos y de "+
 		"bitácora si no existen.\n"+
 		"4. Corré `chimu abrir <ruta>`.\n\n"+
+		"Si el listado está vacío, o {persona} quiere algo nuevo, ofrecé crear la carpeta de un proyecto nuevo en la base (y hacerle la "+
+		"inducción) o trabajar con la ruta de una carpeta que ya tenga en otro lado: al abrirla queda agregada al listado.\n\n"+
 		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a {persona}, y no hagas commits salvo que te lo pida.\n\n"+
 		"Formato de `.claude/chimu.json`:\n```json\n%s\n```\n"+
 		"Modelos: `claude-opus-5-5` (Opus 5.5, el más capaz), `claude-sonnet-5-5` (Sonnet 5.5, rápido y muy bueno), `claude-haiku-5-5` (Haiku 5.5, "+
@@ -268,6 +304,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 	}
 	a.cerrarEquipo()
 	a.casa, a.proy, a.conf = false, proy, conf
+	recordarProyecto(proy)
 
 	// el orquestador: el que ya tenía el proyecto, o uno propio nuevo
 	ag := agentesVivos()
@@ -562,7 +599,12 @@ func (a *App) ejecutar(o orden) string {
 // cliente: `chimu <orden> …` desde una consola habla con el Chimu abierto.
 func cliente(args []string) int {
 	if args[0] == "proyectos" {
-		for _, p := range listarProyectos(dirBase()) {
+		ps := listarProyectos(dirBase())
+		if len(ps) == 0 {
+			fmt.Printf("No projects in %s yet. Create a folder there, or give the Manager the path of an existing one.\n", dirBase())
+			return 0
+		}
+		for _, p := range ps {
 			if p.Equipo {
 				nota := ""
 				if p.Viejo {
@@ -611,6 +653,12 @@ func (a *App) panelProyectos(r rl.Rectangle) {
 	}
 	alto := float32(len(a.proyectos)) * lh
 	a.proyDesp = float32(clampF(float64(a.proyDesp), 0, float64(max(0, alto-in.Height))))
+	if len(a.proyectos) == 0 {
+		for i, l := range []string{"No projects yet.", "Ask the Manager to create one,", "or give it the path of an existing folder."} {
+			f.Texto(l, in.X+in.Width/2-f.Medir(l)/2, in.Y+in.Height/2-lh+float32(i)*lh, tenue)
+		}
+		return
+	}
 	rl.BeginScissorMode(int32(in.X), int32(in.Y), int32(in.Width), int32(in.Height))
 	y := in.Y - a.proyDesp
 	for _, p := range a.proyectos {
