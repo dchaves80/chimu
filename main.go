@@ -509,10 +509,7 @@ func (a *App) terminales(r rl.Rectangle) {
 func (a *App) dibujarTerm(id string, r rl.Rectangle, f, fb *Fuente, foco bool) {
 	t := a.terms[id]
 	nom, col := a.nombreDe(id)
-	tit := nom
-	if t.Titulo != "" {
-		tit += " // " + mayus(strings.TrimSpace(t.Titulo))
-	}
+	tit := nom // solo el puesto: el título de la sesión («zerocore-orquestador») era largo y repetía el proyecto
 	ac := col
 	if !foco {
 		ac = rl.Color{col.R, col.G, col.B, 120}
