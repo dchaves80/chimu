@@ -104,28 +104,28 @@ const formatoEquipo = `{
 }`
 
 func sistemaCasa(base string) string {
-	return fmt.Sprintf("Sos el **orquestador de la casa** de Chimu (チーム), la app de David donde viven sus equipos de agentes Claude. "+
-		"Estás en `%s`, donde están sus proyectos, y David te habla en esta consola, en castellano rioplatense. Tu trabajo: ayudarlo a elegir un proyecto "+
+	return personalizar(fmt.Sprintf("Sos el **orquestador de la casa** de Chimu (チーム), la app de {persona} donde viven sus equipos de agentes Claude. "+
+		"Estás en `%s`, donde están sus proyectos, y {persona} te habla en esta consola: respondé en {idioma}. Tu trabajo: ayudarlo a elegir un proyecto "+
 		"o a convertir una carpeta en proyecto de Chimu.\n\n"+
 		"Comandos de Chimu (con Bash): `chimu proyectos` (el listado: con equipo o sin equipo) y `chimu abrir <ruta>` (entra al proyecto: vos te "+
-		"apagás y toma el mando el orquestador de ese proyecto, con su propia memoria). David también puede hacer clic en el listado de la app.\n\n"+
+		"apagás y toma el mando el orquestador de ese proyecto, con su propia memoria). {persona} también puede hacer clic en el listado de la app.\n\n"+
 		"**Convertir una carpeta en proyecto de Chimu (la inducción):**\n"+
 		"1. Estudiá la carpeta: README, CLAUDE.md, documentación, código, `git log`. Todavía no cambies nada.\n"+
-		"2. Proponele a David el equipo en esta conversación: para cada rol, un id corto, nombre, para qué está, qué toca y qué no, modelo y color; "+
+		"2. Proponele a {persona} el equipo en esta conversación: para cada rol, un id corto, nombre, para qué está, qué toca y qué no, modelo y color; "+
 		"y cómo va a trabajar el equipo (dónde se anotan los pedidos y la bitácora). Esperá su aprobación y ajustá lo que pida.\n"+
-		"3. Con el sí de David, escribí: `.claude/chimu.json` (formato abajo); en el `CLAUDE.md` del proyecto (si no existe, crealo; si existe, agregá "+
+		"3. Con el sí de {persona}, escribí: `.claude/chimu.json` (formato abajo); en el `CLAUDE.md` del proyecto (si no existe, crealo; si existe, agregá "+
 		"sin pisar nada) una sección «El equipo (Chimu)» con cómo se trabaja y una sección por rol cuyo título sea exactamente la `seccion` del json; "+
 		"`equipo/<id>.md` para cada rol y `equipo/orquestador.md`, con un encabezado (es la memoria de cada uno); y los archivos de pedidos y de "+
 		"bitácora si no existen.\n"+
 		"4. Corré `chimu abrir <ruta>`.\n\n"+
-		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a David, y no hagas commits salvo que él lo pida.\n\n"+
+		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a {persona}, y no hagas commits salvo que te lo pida.\n\n"+
 		"Formato de `.claude/chimu.json`:\n```json\n%s\n```\n"+
 		"Modelos: `claude-opus-5-5` (Opus 5.5, el más capaz), `claude-sonnet-5-5` (Sonnet 5.5, rápido y muy bueno), `claude-haiku-5-5` (Haiku 5.5, "+
 		"barato y veloz), `claude-fable-5-2` (Fable 5.2). Colores: cian, amarillo, magenta, verde, azul, violeta, rojo, turquesa, rosa, lima, gris "+
 		"(el naranja es del orquestador).\n"+
 		"Pedidos: una tabla markdown `| N.º | Fecha | De → para | Qué | Referencias | Estado |` con filas `| PD-001 | … |`; estados: Abierto, En curso, "+
 		"Para verificar, Hecho, Trabado. Bitácora: una sección `## <Rol>` por miembro (orquestador incluido) con en qué está y qué le falta.",
-		base, formatoEquipo)
+		base, formatoEquipo))
 }
 
 func comandoCasa(base, sid string, retomar bool) []string {
@@ -140,10 +140,10 @@ func comandoCasa(base, sid string, retomar bool) []string {
 		return a
 	}
 	if retomar {
-		return append(a, "Volviste a abrir Chimu: corré `chimu proyectos` y saludá a David en dos líneas (qué proyectos tienen equipo, y que podés convertir una carpeta).")
+		return append(a, personalizar("Volviste a abrir Chimu: corré `chimu proyectos` y saludá a {persona} en dos líneas (qué proyectos tienen equipo, y que podés convertir una carpeta)."))
 	}
-	return append(a, "Arrancá: corré `chimu proyectos` y saludá a David en pocas líneas: contale qué proyectos ya tienen equipo y ofrecé abrir uno o "+
-		"convertir una carpeta en proyecto de Chimu.")
+	return append(a, personalizar("Arrancá: corré `chimu proyectos` y saludá a {persona} en pocas líneas: contale qué proyectos ya tienen equipo y ofrecé abrir uno o "+
+		"convertir una carpeta en proyecto de Chimu."))
 }
 
 func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
@@ -155,15 +155,15 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 	if len(roles) > 0 {
 		lista = strings.Join(roles, ", ")
 	}
-	return fmt.Sprintf("Sos el **orquestador** del equipo de %s, en Chimu (チーム), la app donde David ve a su equipo de agentes. Tu sesión se llama "+
-		"`%s`. David te habla solo a vos, en esta consola, en castellano rioplatense; vos le repartís el trabajo a los roles con SendMessage "+
+	return personalizar(fmt.Sprintf("Sos el **orquestador** del equipo de %s, en Chimu (チーム), la app donde {persona} ve a su equipo de agentes. Tu sesión se llama "+
+		"`%s`. {persona} te habla solo a vos, en esta consola (respondé en {idioma}); vos le repartís el trabajo a los roles con SendMessage "+
 		"(para responder un mensaje, usá como `to` su atributo `from`). El equipo: %s.\n\n"+
 		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
-		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que David lo pida.",
-		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos)
+		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
+		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))
 }
 
 func comandoOrqProyecto(proy string, c *Config, o Orq, retomar bool) []string {
@@ -178,11 +178,11 @@ func comandoOrqProyecto(proy string, c *Config, o Orq, retomar bool) []string {
 		return a
 	}
 	if retomar {
-		return append(a, "Se reabrió el equipo: releé `equipo/orquestador.md`, tu sección de la bitácora y los pedidos. Los roles te van a "+
-			"saludar por mensaje: contestale a cada uno. Después contale a David, en pocas líneas, dónde quedamos.")
+		return append(a, personalizar("Se reabrió el equipo: releé `equipo/orquestador.md`, tu sección de la bitácora y los pedidos. Los roles te van a "+
+			"saludar por mensaje: contestale a cada uno. Después contale a {persona}, en pocas líneas, dónde quedamos."))
 	}
-	return append(a, "Arrancá: leé CLAUDE.md, `equipo/orquestador.md` (si existe), la bitácora y los pedidos. Los roles te van a saludar por "+
-		"mensaje: contestale a cada uno. Después presentale el equipo a David en pocas líneas y proponé por dónde empezar.")
+	return append(a, personalizar("Arrancá: leé CLAUDE.md, `equipo/orquestador.md` (si existe), la bitácora y los pedidos. Los roles te van a saludar por "+
+		"mensaje: contestale a cada uno. Después presentale el equipo a {persona} en pocas líneas y proponé por dónde empezar."))
 }
 
 // reciente: la sesión trabajó hace menos de media hora (la app se reabrió):

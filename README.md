@@ -28,6 +28,10 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
     chimu sumar <rol>      # encender en vivo un rol ya agregado a .claude/chimu.json
     chimu sacar <rol>      # apagarlo y quitarlo del equipo
 
+**Tu perfil** (`~/.config/chimu/perfil.json`): cómo te llaman los agentes y en qué idioma te hablan. Si no está, el nombre sale de tu usuario del sistema y el idioma de `LANG`.
+
+    {"nombre": "Ana", "idioma": "castellano"}
+
 El equipo se define en `.claude/chimu.json` (también se lee el `.claude/cuadrilla.json` de antes). `demo/` es un equipo de prueba con bash, htop y un Claude Haiku.
 
 Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
