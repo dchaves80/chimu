@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,16 +40,48 @@ type Config struct {
 	Pedidos  string `json:"pedidos"`
 	Bitacora string `json:"bitacora"`
 	Roles    []Rol  `json:"roles"`
+
+	archivo   string // de dónde se leyó (.claude/chimu.json o el viejo cuadrilla.json)
+	prefijo   string // "chimu" o "cuadrilla": nombre de los archivos de estado
+	dirEstado string // carpeta de los archivos de estado
+}
+
+// Estado: ruta de un archivo de estado local del equipo (sesiones, pids…).
+func (c *Config) Estado(n string) string {
+	return filepath.Join(c.dirEstado, c.prefijo+"."+n)
+}
+
+// archivoEquipo: la definición del equipo de un proyecto, si tiene.
+func archivoEquipo(proy string) string {
+	for _, n := range []string{"chimu.json", "cuadrilla.json"} {
+		p := filepath.Join(proy, ".claude", n)
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 func leerConfig(proy string) (*Config, error) {
-	b, err := os.ReadFile(filepath.Join(proy, ".claude", "cuadrilla.json"))
+	arch := archivoEquipo(proy)
+	if arch == "" {
+		return nil, fmt.Errorf("el proyecto no tiene equipo de Chimu: falta .claude/chimu.json")
+	}
+	b, err := os.ReadFile(arch)
 	if err != nil {
-		return nil, fmt.Errorf("el proyecto no define su equipo: falta .claude/cuadrilla.json")
+		return nil, err
 	}
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %v", arch, err)
+	}
+	c.archivo, c.dirEstado = arch, filepath.Dir(arch)
+	c.prefijo = strings.TrimSuffix(filepath.Base(arch), ".json")
+	if c.ID == "" {
+		c.ID = noAlfa.ReplaceAllString(strings.ToLower(filepath.Base(proy)), "")
+	}
+	if c.Titulo == "" {
+		c.Titulo = filepath.Base(proy)
 	}
 	if c.Pedidos == "" {
 		c.Pedidos = "doc/93-pedidos.md"
@@ -149,7 +182,7 @@ func comandoRol(proy string, c *Config, r Rol, orq, sid string, retomar bool) []
 		return r.Comando
 	}
 	nombre := c.ID + "-" + r.ID
-	archOrq := ".claude/cuadrilla.orquestador"
+	archOrq := ".claude/" + c.prefijo + ".orquestador"
 	mem := "equipo/" + r.ID + ".md"
 	sistema := fmt.Sprintf("Sos el **%s** del equipo de %s. Tu rol está en CLAUDE.md, sección «%s»: seguí solo ese rol y tocá solo lo tuyo. "+
 		"No hablás con David salvo que él te escriba en esta terminal: hablás con el orquestador. "+
@@ -240,13 +273,14 @@ type Vigia struct {
 	pids     map[string]string // pid -> nombre de sesión
 	orq      string
 	sim      bool
+	fin      atomic.Bool // se cerró el equipo: el vigía deja de leer
 }
 
 type Pedido struct{ N, Fecha, Quien, Que, Estado string }
 
 func NuevoVigia(proy string, c *Config, orq string) *Vigia {
 	v := &Vigia{proy: proy, conf: c, visto: map[string]bool{}, pids: map[string]string{}, orq: orq}
-	leerJSON(estadoArch(proy, "cuadrilla.pids.json"), &v.pids)
+	leerJSON(c.Estado("pids.json"), &v.pids)
 	v.Miembros = append(v.Miembros, &Miembro{ID: "orquestador", Nombre: "Orquestador", ModeloTx: "Opus 5.5", Color: colorRol("naranja"), Sesion: orq})
 	for _, r := range c.Roles {
 		v.Miembros = append(v.Miembros, &Miembro{ID: r.ID, Nombre: r.Nombre, ModeloTx: r.ModeloTx, Color: colorRol(r.Color), Sesion: c.ID + "-" + r.ID})
@@ -266,7 +300,7 @@ func (v *Vigia) miembro(id string) *Miembro {
 // Correr lee todo cada 2 segundos, en su propia gorutina.
 func (v *Vigia) Correr() {
 	primera := true
-	for {
+	for !v.fin.Load() {
 		v.leer(primera)
 		primera = false
 		time.Sleep(2 * time.Second)
@@ -311,7 +345,7 @@ func (v *Vigia) leer(primera bool) {
 			v.pids[strconv.Itoa(a.Pid)] = a.Name
 		}
 	}
-	guardarJSON(estadoArch(v.proy, "cuadrilla.pids.json"), v.pids)
+	guardarJSON(v.conf.Estado("pids.json"), v.pids)
 	resolver := func(to string) string {
 		if id, ok := nombres[to]; ok {
 			return id
@@ -490,6 +524,7 @@ type Orq struct {
 	Nombre string `json:"nombre"`
 	Sesion string `json:"sesion"`
 	Cwd    string `json:"cwd"`
+	Propio bool   `json:"propio,omitempty"` // lo creó Chimu (lleva sus instrucciones); si no, se retoma tal cual
 }
 
 func buscarAgente(ag []Agente, nombre string) *Agente {

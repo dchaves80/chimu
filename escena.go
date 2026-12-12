@@ -89,6 +89,15 @@ type Entidad struct {
 	Ultimo    string  // lo último que hizo, para el rótulo
 	Pantalla  rl.Vector2
 	RadioPant float32
+	PosObj    rl.Vector3 // a dónde va (al sumar o sacar roles se reacomodan)
+	oculta    bool       // todavía no nació: espera la chispa del orquestador
+	crece     float32    // 0..1 al nacer
+}
+
+// nacimiento: una chispa sale del orquestador hacia la entidad nueva.
+type nacimiento struct {
+	en     *Entidad
+	cuando float32
 }
 
 type Rayo struct {
@@ -115,6 +124,7 @@ type Escena struct {
 	arrastre                     bool
 	t                            float32
 	bloom                        *Bloom
+	nacen                        []nacimiento
 }
 
 func NuevaEscena(ms []*Miembro) *Escena {
@@ -133,27 +143,80 @@ func NuevaEscena(ms []*Miembro) *Escena {
 	e.brillo = rl.LoadTextureFromImage(img)
 	rl.UnloadImage(img)
 	rl.SetTextureFilter(e.brillo, rl.FilterBilinear)
-
-	n := len(ms) - 1
-	for i, m := range ms {
-		en := &Entidad{M: m, forma: i}
-		if i == 0 {
-			en.Pos = rl.Vector3{X: 0, Y: 1.9, Z: 0}
-		} else {
-			a := float64(i-1)/float64(n)*2*math.Pi + math.Pi/2
-			en.Pos = rl.Vector3{X: float32(math.Cos(a)) * 4.6, Y: 1.5, Z: float32(math.Sin(a)) * 4.6}
-		}
-		np := 46
-		if i == 0 {
-			np = 70
-		}
-		for k := 0; k < np; k++ {
-			eje := rl.Vector3Normalize(rl.Vector3{X: rand.Float32()*2 - 1, Y: rand.Float32()*0.8 + 0.6, Z: rand.Float32()*2 - 1})
-			en.parts = append(en.parts, particula{radio: 0.9 + rand.Float32()*0.9, vel: 0.5 + rand.Float32()*1.4, fase: rand.Float32() * 6.28, alto: rand.Float32()*0.6 - 0.3, eje: eje})
-		}
-		e.Ents = append(e.Ents, en)
-	}
+	e.Rearmar(ms, false)
 	return e
+}
+
+func nuevaEntidad(m *Miembro, forma int) *Entidad {
+	en := &Entidad{M: m, forma: forma, crece: 1}
+	np := 46
+	if forma == 0 {
+		np = 70
+	}
+	for k := 0; k < np; k++ {
+		eje := rl.Vector3Normalize(rl.Vector3{X: rand.Float32()*2 - 1, Y: rand.Float32()*0.8 + 0.6, Z: rand.Float32()*2 - 1})
+		en.parts = append(en.parts, particula{radio: 0.9 + rand.Float32()*0.9, vel: 0.5 + rand.Float32()*1.4, fase: rand.Float32() * 6.28, alto: rand.Float32()*0.6 - 0.3, eje: eje})
+	}
+	return en
+}
+
+// acomodar: el orquestador al centro y los roles en círculo.
+func (e *Escena) acomodar() {
+	n := len(e.Ents) - 1
+	for i, en := range e.Ents {
+		if i == 0 {
+			en.PosObj = rl.Vector3{X: 0, Y: 1.9, Z: 0}
+			continue
+		}
+		a := float64(i-1)/float64(n)*2*math.Pi + math.Pi/2
+		en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 4.6, Y: 1.5, Z: float32(math.Sin(a)) * 4.6}
+	}
+}
+
+// Rearmar cambia de equipo sin recargar shaders. Con encender, los roles
+// nacen uno por uno: el orquestador les manda una chispa.
+func (e *Escena) Rearmar(ms []*Miembro, encender bool) {
+	e.Ents, e.rayos, e.nacen = nil, nil, nil
+	for i, m := range ms {
+		e.Ents = append(e.Ents, nuevaEntidad(m, i))
+	}
+	e.acomodar()
+	for i, en := range e.Ents {
+		en.Pos = en.PosObj
+		if encender && i > 0 {
+			en.oculta, en.crece = true, 0
+			e.nacen = append(e.nacen, nacimiento{en, e.t + 0.9 + 0.75*float32(i-1)})
+		}
+	}
+}
+
+// Sumar agrega un rol en vivo (nace con su chispa) y reacomoda el círculo.
+func (e *Escena) Sumar(m *Miembro) {
+	en := nuevaEntidad(m, len(e.Ents))
+	e.Ents = append(e.Ents, en)
+	e.acomodar()
+	en.Pos = en.PosObj
+	en.oculta, en.crece = true, 0
+	e.nacen = append(e.nacen, nacimiento{en, e.t + 0.2})
+}
+
+// Sacar quita un rol y reacomoda el círculo.
+func (e *Escena) Sacar(id string) {
+	var k []*Entidad
+	for _, en := range e.Ents {
+		if en.M.ID != id {
+			k = append(k, en)
+		}
+	}
+	e.Ents = k
+	var r []Rayo
+	for _, ry := range e.rayos {
+		if ry.de.M.ID != id && ry.a.M.ID != id {
+			r = append(r, ry)
+		}
+	}
+	e.rayos = r
+	e.acomodar()
 }
 
 func (e *Escena) Entidad(id string) *Entidad {
@@ -196,9 +259,9 @@ func (e *Escena) Reaccionar(ev Evento) {
 
 func (en *Entidad) escala() float32 {
 	if en.forma == 0 {
-		return 0.9
+		return 0.9 * en.crece
 	}
-	return 0.62
+	return 0.62 * en.crece
 }
 
 func math32Max(a, b float32) float32 {
@@ -218,7 +281,23 @@ func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 	if !e.arrastre {
 		e.angulo += dt * 0.06
 	}
+	// nacimientos: la chispa sale del orquestador
+	if len(e.Ents) > 0 {
+		var quedan []nacimiento
+		for _, n := range e.nacen {
+			if e.t >= n.cuando {
+				e.rayos = append(e.rayos, Rayo{de: e.Ents[0], a: n.en, color: colorDe(n.en.M.Color, 255)})
+			} else {
+				quedan = append(quedan, n)
+			}
+		}
+		e.nacen = quedan
+	}
 	for _, en := range e.Ents {
+		en.Pos = rl.Vector3Lerp(en.Pos, en.PosObj, clamp01(dt*2.5))
+		if !en.oculta && en.crece < 1 {
+			en.crece = clamp01(en.crece + dt*1.4)
+		}
 		obj, ag := float32(0.12), float32(0.05)
 		switch en.M.Estado {
 		case "idle":
@@ -249,6 +328,9 @@ func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 		ry.edad += dt
 		if ry.edad >= 1.2 && !ry.llego { // llegó: el que recibe se enciende
 			ry.llego = true
+			if ry.a.oculta { // era una chispa de nacimiento: nace
+				ry.a.oculta = false
+			}
 			ry.a.destello = 1
 			ry.a.efectos = append(ry.a.efectos, nuevoEfecto(efRecibe, ry.a, ry.a.centro(e.t), ry.a.escala()))
 		}
@@ -303,7 +385,10 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	// anillo exterior y conexiones al centro
 	anillo(rl.Vector3{}, 4.6, rl.MatrixIdentity(), 128, rl.Color{0, 240, 255, 40}, 0, 0)
 	anillo(rl.Vector3{}, 6.2, rl.MatrixRotateY(t*0.05), 96, rl.Color{255, 0, 64, 50}, 6, 0.6)
-	for _, en := range e.Ents[1:] {
+	for _, en := range e.Ents[min(1, len(e.Ents)):] {
+		if en.oculta {
+			continue
+		}
 		c0 := e.Ents[0].centro(t)
 		c1 := en.centro(t)
 		pulso := float32(math.Mod(float64(t*0.35+float32(en.forma)*0.23), 1))
@@ -314,7 +399,9 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	}
 
 	for _, en := range e.Ents {
-		e.dibujarEntidad(en, en.M.ID == seleccion)
+		if !en.oculta {
+			e.dibujarEntidad(en, en.M.ID == seleccion)
+		}
 	}
 	// rayos de mensajes
 	for _, ry := range e.rayos {
@@ -324,19 +411,21 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	rl.BeginBlendMode(rl.BlendAdditive)
 	for _, en := range e.Ents {
 		c := en.centro(t)
-		col := colorDe(en.M.Color, uint8(clamp01(0.25+en.energia*0.45+en.destello*0.4)*255))
-		esc := float32(3.4)
-		if en.forma == 0 {
-			esc = 4.4
-		}
-		rl.DrawBillboard(e.cam, e.brillo, c, esc*(1+en.destello*0.3+en.habla*0.2), col)
-		for k, p := range en.parts {
-			pp := e.posParticula(en, p, k)
-			a := clamp01(0.35+en.energia*0.6) * 255
-			rl.DrawBillboard(e.cam, e.brillo, pp, 0.10+0.06*en.energia, colorDe(en.M.Color, uint8(a)))
-		}
-		for _, ef := range en.efectos {
-			ef.brillos(e.cam, e.brillo, c, en.escala(), t)
+		if !en.oculta {
+			col := colorDe(en.M.Color, uint8(clamp01(0.25+en.energia*0.45+en.destello*0.4)*255))
+			esc := float32(3.4)
+			if en.forma == 0 {
+				esc = 4.4
+			}
+			rl.DrawBillboard(e.cam, e.brillo, c, esc*(1+en.destello*0.3+en.habla*0.2), col)
+			for k, p := range en.parts {
+				pp := e.posParticula(en, p, k)
+				a := clamp01(0.35+en.energia*0.6) * 255
+				rl.DrawBillboard(e.cam, e.brillo, pp, 0.10+0.06*en.energia, colorDe(en.M.Color, uint8(a)))
+			}
+			for _, ef := range en.efectos {
+				ef.brillos(e.cam, e.brillo, c, en.escala(), t)
+			}
 		}
 		for _, ry := range e.rayos {
 			if ry.de == en && ry.edad < 1.2 {
@@ -362,6 +451,9 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	tex := e.bloom.Aplicar(e.rt)
 	rl.BeginTextureMode(e.bloom.final)
 	for _, en := range e.Ents {
+		if en.oculta {
+			continue
+		}
 		c := en.centro(t)
 		sp := rl.GetWorldToScreenEx(rl.Vector3{X: c.X, Y: c.Y + 1.35, Z: c.Z}, e.cam, w, h)
 		cp := rl.GetWorldToScreenEx(c, e.cam, w, h)
@@ -487,10 +579,7 @@ func (e *Escena) dibujarEntidad(en *Entidad, sel bool) {
 		g := uint8((int(col.R) + int(col.G) + int(col.B)) / 3)
 		col = rl.Color{uint8((int(col.R) + int(g)*2) / 3), uint8((int(col.G) + int(g)*2) / 3), uint8((int(col.B) + int(g)*2) / 3), 255}
 	}
-	esc := float32(0.62)
-	if en.forma == 0 {
-		esc = 0.9
-	}
+	esc := en.escala()
 	resp := float32(1 + 0.06*math.Sin(float64(t*(1.3+en.energia*2.5)+float32(en.forma))))
 	esc *= resp * (1 + en.destello*0.18 + en.habla*0.08)
 

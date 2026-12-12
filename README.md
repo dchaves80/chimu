@@ -12,9 +12,23 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 ## Uso
     go build -o chimu .
-    ./chimu <proyecto> [--nuevo] [--orquestador NOMBRE] [--forzar] [--autoprueba] [--simular]
+    chimu                      # la casa: el orquestador solo, latiendo, y el listado de proyectos
+    chimu <proyecto> [--nuevo] # entra directo a un proyecto
 
-El proyecto define su equipo en `.claude/cuadrilla.json` (ver `demo/`, un equipo de prueba con bash, htop y un Claude Haiku).
+**La casa.** Al abrir aparece el orquestador de la casa con el listado de las carpetas de `~/Work` (o `CHIMU_BASE`). Un clic en un proyecto con equipo entra; uno sin equipo se lo pasa al orquestador para la **inducción**: estudia la carpeta, propone el equipo y, cuando lo aprobás, escribe `.claude/chimu.json`, las secciones de cada rol en el `CLAUDE.md`, la memoria de cada uno (`equipo/<rol>.md`), los pedidos y la bitácora, y entra.
+
+**Al entrar** toma el mando el orquestador del proyecto (su propia sesión y memoria) y los roles se encienden uno por uno: una chispa sale del orquestador y se convierte en el rol. **◀ CASA** vuelve.
+
+**Órdenes** (las usan los orquestadores desde su consola, con la app abierta):
+
+    chimu proyectos        # el listado, con o sin equipo
+    chimu estado           # quién está y qué hace
+    chimu abrir <ruta>     # entrar a un proyecto
+    chimu casa             # volver a la casa (las sesiones quedan guardadas)
+    chimu sumar <rol>      # encender en vivo un rol ya agregado a .claude/chimu.json
+    chimu sacar <rol>      # apagarlo y quitarlo del equipo
+
+El equipo se define en `.claude/chimu.json` (también se lee el `.claude/cuadrilla.json` de antes). `demo/` es un equipo de prueba con bash, htop y un Claude Haiku.
 
 Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
 

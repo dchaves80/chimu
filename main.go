@@ -10,8 +10,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -49,6 +49,16 @@ type App struct {
 	opcAbierta bool
 	orqFuera   float32 // segundos que el orquestador lleva cerrado afuera
 	t          float32
+	// Chimu: la casa, los proyectos y las órdenes
+	casa       bool
+	proyectos  []InfoProyecto
+	proyListos float32
+	proyDesp   float32
+	cambio     *cambioPendiente
+	ordenes    chan orden
+	socket     net.Listener
+	aviso      string
+	avisoHasta float32
 }
 
 func valor(args []string, flag string) string {
@@ -71,83 +81,37 @@ func tiene(args []string, flag string) bool {
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Println("uso: chimu <proyecto> [--nuevo] [--orquestador NOMBRE] [--forzar]")
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Println("uso: chimu                       abre la casa: el orquestador y los proyectos")
+		fmt.Println("     chimu <proyecto> [--nuevo]  entra directo a un proyecto")
+		fmt.Println("     chimu proyectos | estado | abrir <ruta> | casa | sumar <rol> | sacar <rol>")
 		return
 	}
-	if args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
+	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
 		sonda(args[1], args[3:], args[2])
 		return
 	}
-	proy, err := carpetaProyecto(args[0])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if len(args) > 0 && ordenesCliente[args[0]] {
+		os.Exit(cliente(args))
 	}
-	conf, err := leerConfig(proy)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	if exec.Command("tmux", "has-session", "-t", "cuadrilla-"+conf.ID).Run() == nil && !tiene(args, "--forzar") {
-		fmt.Fprintf(os.Stderr, "El equipo de %s ya está abierto en tmux (cuadrilla-%s). Cerralo antes con «cuadrilla %s --parar».\n", conf.Titulo, conf.ID, args[0])
-		os.Exit(1)
-	}
-	ag := agentesVivos()
-	orq := valor(args, "--orquestador")
-	if orq == "" {
-		orq = sesionPadre(ag)
-	}
-	if orq != "" {
-		os.WriteFile(estadoArch(proy, "cuadrilla.orquestador"), []byte(orq+"\n"), 0o644)
-	} else {
-		b, _ := os.ReadFile(estadoArch(proy, "cuadrilla.orquestador"))
-		orq = strings.TrimSpace(string(b))
-	}
-
-	a := &App{proy: proy, conf: conf, terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}}
-
-	// el orquestador también tiene su pestaña: si está abierto en otra terminal
-	// se espera; cuando esa se cierra, se retoma su sesión acá, con su memoria.
-	var o Orq
-	leerJSON(estadoArch(proy, "cuadrilla.orquestador.json"), &o)
-	if x := buscarAgente(ag, orq); x != nil {
-		o = Orq{Nombre: orq, Sesion: x.SessionID, Cwd: x.Cwd}
-		guardarJSON(estadoArch(proy, "cuadrilla.orquestador.json"), o)
-	}
-	if o.Sesion != "" {
-		if orq == "" {
-			orq = o.Nombre
+	proy := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+		p, err := carpetaProyecto(args[0])
+		if err == nil {
+			_, err = leerConfig(p)
 		}
-		a.orq = o
-		a.terms["orquestador"] = NuevaTerminal(comandoOrquestador(o), o.Cwd)
-		a.orden = append(a.orden, "orquestador")
-	}
-	ses := map[string]string{}
-	leerJSON(estadoArch(proy, "cuadrilla.sesiones.json"), &ses)
-	for _, r := range conf.Roles {
-		sid, ret := prepararSesion(proy, ses, r, tiene(args, "--nuevo"))
-		argv := comandoRol(proy, conf, r, orq, sid, ret)
-		a.terms[r.ID] = NuevaTerminal(argv, proy)
-		a.orden = append(a.orden, r.ID)
-		como := "sesión nueva"
-		if ret {
-			como = "retoma su sesión"
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
-		fmt.Printf("  · %s-%s (%s): %s\n", conf.ID, r.ID, r.ModeloTx, como)
+		proy = p
 	}
-	guardarJSON(estadoArch(proy, "cuadrilla.sesiones.json"), ses)
-	fmt.Printf("Equipo de %s. Orquestador: %s\n", conf.Titulo, map[bool]string{true: orq, false: "(ninguno)"}[orq != ""])
+	prueba := tiene(args, "--autoprueba")
 
-	a.vig = NuevoVigia(proy, conf, orq)
-	go a.vig.Correr()
-	if tiene(args, "--simular") {
-		go a.vig.Simular()
-	}
-
+	a := &App{terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}, ordenes: make(chan orden, 8)}
 	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagMsaa4xHint | rl.FlagVsyncHint | rl.FlagWindowHighdpi)
 	rl.SetTraceLogLevel(rl.LogError)
-	rl.InitWindow(1600, 960, "Chimu · "+conf.Titulo)
+	rl.InitWindow(1600, 960, "Chimu")
 	rl.SetExitKey(0)
 	rl.MaximizeWindow()
 	rl.SetTargetFPS(60)
@@ -157,14 +121,19 @@ func main() {
 	a.fUI, a.fUIc, a.fTit = fuenteMono(20, true), fuenteMono(18, false), fuenteMono(30, true)
 	// en pantallas anchas arranca en mosaico: un Claude de 250 columnas no se lee
 	a.mosaico = rl.GetMonitorWidth(rl.GetCurrentMonitor()) >= 2560
-	a.esc = NuevaEscena(a.vig.Miembros)
-	if len(a.orden) > 0 {
-		a.sel = a.orden[0]
+	a.esc = NuevaEscena(nil)
+	if proy == "" {
+		a.cargarCasa()
+	} else if err := a.cargarProyecto(proy, tiene(args, "--nuevo"), valor(args, "--orquestador")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		rl.CloseWindow()
+		os.Exit(1)
 	}
-	for _, id := range a.orden {
-		if id != "orquestador" {
-			a.terms[id].Arrancar()
-		}
+	if tiene(args, "--simular") {
+		go a.vig.Simular()
+	}
+	if !prueba { // la autoprueba no toma el socket de órdenes
+		go a.escuchar()
 	}
 
 	sig := make(chan os.Signal, 1)
@@ -172,7 +141,6 @@ func main() {
 	salir := false
 	go func() { <-sig; salir = true }()
 
-	prueba := tiene(args, "--autoprueba")
 	inicio := time.Now()
 	cuadros := 0
 	for !rl.WindowShouldClose() && !salir {
@@ -181,6 +149,10 @@ func main() {
 		if prueba && a.autoprueba(time.Since(inicio), cuadros) {
 			break
 		}
+	}
+	if a.socket != nil {
+		a.socket.Close()
+		os.Remove(rutaSocket())
 	}
 	for _, t := range a.terms {
 		if t.cmd != nil && t.cmd.Process != nil && t.viva.Load() {
@@ -213,6 +185,7 @@ func (a *App) enfocar(id string) {
 func (a *App) cuadro() {
 	dt := rl.GetFrameTime()
 	a.t += dt
+	a.atenderOrdenes()
 	for _, f := range []*Fuente{a.fT, a.fTb, a.fTm, a.fTmb, a.fUI, a.fUIc, a.fTit} {
 		f.Actualizar()
 	}
@@ -251,6 +224,7 @@ func (a *App) cuadro() {
 	a.areaEsc = rl.Rectangle{X: m, Y: top + m, Width: izq - m, Height: altoEsc - m}
 	restoY := top + altoEsc + m
 	restoH := H - pie - restoY - m
+	areaResto := rl.Rectangle{X: m, Y: restoY, Width: izq - m, Height: restoH}
 	areaSen := rl.Rectangle{X: m, Y: restoY, Width: izq - m, Height: restoH*0.58 - m/2}
 	areaPed := rl.Rectangle{X: m, Y: restoY + restoH*0.58 + m/2, Width: izq - m, Height: restoH*0.42 - m/2}
 	areaDer := rl.Rectangle{X: izq + m, Y: top + m, Width: W - izq - 2*m, Height: altoCuerpo - m*2}
@@ -262,16 +236,29 @@ func (a *App) cuadro() {
 	a.barraSuperior(W, top, evs)
 
 	// escena
-	in := panel(a.fUI, a.areaEsc.X, a.areaEsc.Y, a.areaEsc.Width, a.areaEsc.Height, "NÚCLEO // "+mayus(a.conf.Titulo), rojoNeon, a.t)
+	tituloNucleo := "NÚCLEO // " + mayus(a.conf.Titulo)
+	if a.casa {
+		tituloNucleo = "NÚCLEO // CASA"
+	}
+	in := panel(a.fUI, a.areaEsc.X, a.areaEsc.Y, a.areaEsc.Width, a.areaEsc.Height, tituloNucleo, rojoNeon, a.t)
 	tex := a.esc.Dibujar(int32(in.Width), int32(in.Height+10), a.sel, a.fUI, a.fUIc)
 	rl.DrawTexturePro(tex, rl.Rectangle{Width: float32(tex.Width), Height: -float32(tex.Height)},
 		rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}, rl.Vector2{}, 0, rl.White)
 	a.areaEsc = rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}
 
-	a.senales(areaSen, evs)
-	a.pedidos(areaPed, peds)
+	if a.casa {
+		a.panelProyectos(areaResto)
+	} else {
+		a.senales(areaSen, evs)
+		a.pedidos(areaPed, peds)
+	}
 	a.terminales(areaDer)
 	a.pie(W, H, pie, git)
+	if a.aviso != "" && a.t < a.avisoHasta {
+		w := a.fUI.Medir(a.aviso) + 40
+		chaflan(W/2-w/2, top+20, w, 40, 8, rl.Color{40, 0, 12, 240}, rojoNeon)
+		a.fUI.Texto(a.aviso, W/2-w/2+20, top+30, textoUI)
+	}
 	if a.opcAbierta {
 		a.panelOpciones(W, H)
 	}
@@ -290,7 +277,12 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 	}
 	a.fTit.Texto("◢◤ CHIMU チーム", x+g, 13, rl.Color{0, 240, 255, 160})
 	x += a.fTit.Texto("◢◤ CHIMU チーム", x, 13, rojoNeon) + 18
-	a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI)
+	if a.casa {
+		a.fUI.Texto("//  CASA", x, 19, textoUI)
+	} else {
+		x += a.botonCasa(x, 11) + 16
+		a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI)
+	}
 	// contadores
 	trab, linea := 0, 0
 	for _, m := range a.vig.Miembros {

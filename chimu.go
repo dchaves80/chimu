@@ -1,0 +1,679 @@
+package main
+
+// Chimu: la casa (el orquestador solo, latiendo, y el listado de proyectos),
+// el cambio de proyecto en vivo y las órdenes que el orquestador le da a la
+// app desde su consola: chimu abrir, casa, sumar, sacar, estado, proyectos.
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	ultraviolet "github.com/charmbracelet/ultraviolet"
+	rl "github.com/gen2brain/raylib-go/raylib"
+	"github.com/google/uuid"
+)
+
+// ---------- dónde viven las cosas ----------
+
+// dirBase: la carpeta de los proyectos (CHIMU_BASE o ~/Work).
+func dirBase() string {
+	if b := os.Getenv("CHIMU_BASE"); b != "" {
+		return b
+	}
+	return filepath.Join(os.Getenv("HOME"), "Work")
+}
+
+func dirConfigChimu() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = filepath.Join(os.Getenv("HOME"), ".config")
+	}
+	return filepath.Join(d, "chimu")
+}
+
+func rutaSocket() string {
+	d := os.Getenv("XDG_RUNTIME_DIR")
+	if d == "" {
+		d = os.TempDir()
+	}
+	return filepath.Join(d, "chimu.sock")
+}
+
+// ---------- proyectos ----------
+
+type InfoProyecto struct {
+	Nombre string `json:"nombre"`
+	Ruta   string `json:"ruta"`
+	Titulo string `json:"titulo"`
+	Equipo bool   `json:"equipo"`
+	Roles  int    `json:"roles"`
+	Viejo  bool   `json:"viejo,omitempty"` // equipo definido con el cuadrilla.json de antes
+}
+
+func listarProyectos(base string) []InfoProyecto {
+	ents, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var out []InfoProyecto
+	for _, e := range ents {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		p := InfoProyecto{Nombre: e.Name(), Ruta: filepath.Join(base, e.Name()), Titulo: e.Name()}
+		if arch := archivoEquipo(p.Ruta); arch != "" {
+			var c Config
+			if b, err := os.ReadFile(arch); err == nil && json.Unmarshal(b, &c) == nil {
+				p.Equipo, p.Roles = true, len(c.Roles)
+				p.Viejo = strings.HasSuffix(arch, "cuadrilla.json")
+				if c.Titulo != "" {
+					p.Titulo = c.Titulo
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Equipo != out[j].Equipo {
+			return out[i].Equipo
+		}
+		return strings.ToLower(out[i].Nombre) < strings.ToLower(out[j].Nombre)
+	})
+	return out
+}
+
+// ---------- lo que se le dice a cada orquestador ----------
+
+const formatoEquipo = `{
+  "id": "corto-sin-espacios",
+  "titulo": "Nombre del proyecto",
+  "pedidos": "doc/pedidos.md",
+  "bitacora": "doc/bitacora.md",
+  "roles": [
+    {"id": "programador", "nombre": "Programador", "modelo": "claude-opus-5-5", "modelo_txt": "Opus 5.5", "color": "cian", "seccion": "Rol · Programador"}
+  ]
+}`
+
+func sistemaCasa(base string) string {
+	return fmt.Sprintf("Sos el **orquestador de la casa** de Chimu (チーム), la app de David donde viven sus equipos de agentes Claude. "+
+		"Estás en `%s`, donde están sus proyectos, y David te habla en esta consola, en castellano rioplatense. Tu trabajo: ayudarlo a elegir un proyecto "+
+		"o a convertir una carpeta en proyecto de Chimu.\n\n"+
+		"Comandos de Chimu (con Bash): `chimu proyectos` (el listado: con equipo o sin equipo) y `chimu abrir <ruta>` (entra al proyecto: vos te "+
+		"apagás y toma el mando el orquestador de ese proyecto, con su propia memoria). David también puede hacer clic en el listado de la app.\n\n"+
+		"**Convertir una carpeta en proyecto de Chimu (la inducción):**\n"+
+		"1. Estudiá la carpeta: README, CLAUDE.md, documentación, código, `git log`. Todavía no cambies nada.\n"+
+		"2. Proponele a David el equipo en esta conversación: para cada rol, un id corto, nombre, para qué está, qué toca y qué no, modelo y color; "+
+		"y cómo va a trabajar el equipo (dónde se anotan los pedidos y la bitácora). Esperá su aprobación y ajustá lo que pida.\n"+
+		"3. Con el sí de David, escribí: `.claude/chimu.json` (formato abajo); en el `CLAUDE.md` del proyecto (si no existe, crealo; si existe, agregá "+
+		"sin pisar nada) una sección «El equipo (Chimu)» con cómo se trabaja y una sección por rol cuyo título sea exactamente la `seccion` del json; "+
+		"`equipo/<id>.md` para cada rol y `equipo/orquestador.md`, con un encabezado (es la memoria de cada uno); y los archivos de pedidos y de "+
+		"bitácora si no existen.\n"+
+		"4. Corré `chimu abrir <ruta>`.\n\n"+
+		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a David, y no hagas commits salvo que él lo pida.\n\n"+
+		"Formato de `.claude/chimu.json`:\n```json\n%s\n```\n"+
+		"Modelos: `claude-opus-5-5` (Opus 5.5, el más capaz), `claude-sonnet-5-5` (Sonnet 5.5, rápido y muy bueno), `claude-haiku-5-5` (Haiku 5.5, "+
+		"barato y veloz), `claude-fable-5-2` (Fable 5.2). Colores: cian, amarillo, magenta, verde, azul, violeta, rojo, turquesa, rosa, lima, gris "+
+		"(el naranja es del orquestador).\n"+
+		"Pedidos: una tabla markdown `| N.º | Fecha | De → para | Qué | Referencias | Estado |` con filas `| PD-001 | … |`; estados: Abierto, En curso, "+
+		"Para verificar, Hecho, Trabado. Bitácora: una sección `## <Rol>` por miembro (orquestador incluido) con en qué está y qué le falta.",
+		base, formatoEquipo)
+}
+
+func comandoCasa(base, sid string, retomar bool) []string {
+	a := []string{claudeBin, "-n", "chimu-casa", "--model", "claude-opus-5-5", "--permission-mode", "auto"}
+	if retomar {
+		a = append(a, "--resume", sid)
+	} else {
+		a = append(a, "--session-id", sid)
+	}
+	a = append(a, "--append-system-prompt", sistemaCasa(base))
+	if retomar && reciente(base, sid) {
+		return a
+	}
+	if retomar {
+		return append(a, "Volviste a abrir Chimu: corré `chimu proyectos` y saludá a David en dos líneas (qué proyectos tienen equipo, y que podés convertir una carpeta).")
+	}
+	return append(a, "Arrancá: corré `chimu proyectos` y saludá a David en pocas líneas: contale qué proyectos ya tienen equipo y ofrecé abrir uno o "+
+		"convertir una carpeta en proyecto de Chimu.")
+}
+
+func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
+	var roles []string
+	for _, r := range c.Roles {
+		roles = append(roles, fmt.Sprintf("%s (`%s-%s`, %s)", r.Nombre, c.ID, r.ID, r.ModeloTx))
+	}
+	lista := "todavía ninguno"
+	if len(roles) > 0 {
+		lista = strings.Join(roles, ", ")
+	}
+	return fmt.Sprintf("Sos el **orquestador** del equipo de %s, en Chimu (チーム), la app donde David ve a su equipo de agentes. Tu sesión se llama "+
+		"`%s`. David te habla solo a vos, en esta consola, en castellano rioplatense; vos le repartís el trabajo a los roles con SendMessage "+
+		"(para responder un mensaje, usá como `to` su atributo `from`). El equipo: %s.\n\n"+
+		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
+		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
+		"y las sesiones quedan guardadas).\n\n"+
+		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
+		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que David lo pida.",
+		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos)
+}
+
+func comandoOrqProyecto(proy string, c *Config, o Orq, retomar bool) []string {
+	a := []string{claudeBin, "-n", o.Nombre, "--model", "claude-opus-5-5", "--permission-mode", "auto"}
+	if retomar {
+		a = append(a, "--resume", o.Sesion)
+	} else {
+		a = append(a, "--session-id", o.Sesion)
+	}
+	a = append(a, "--append-system-prompt", sistemaOrqProyecto(proy, c, o.Nombre))
+	if retomar && reciente(proy, o.Sesion) {
+		return a
+	}
+	if retomar {
+		return append(a, "Se reabrió el equipo: releé `equipo/orquestador.md`, tu sección de la bitácora y los pedidos. Los roles te van a "+
+			"saludar por mensaje: contestale a cada uno. Después contale a David, en pocas líneas, dónde quedamos.")
+	}
+	return append(a, "Arrancá: leé CLAUDE.md, `equipo/orquestador.md` (si existe), la bitácora y los pedidos. Los roles te van a saludar por "+
+		"mensaje: contestale a cada uno. Después presentale el equipo a David en pocas líneas y proponé por dónde empezar.")
+}
+
+// reciente: la sesión trabajó hace menos de media hora (la app se reabrió):
+// vuelve en silencio, sin releer ni saludar.
+func reciente(cwd, sid string) bool {
+	st, err := os.Stat(transcripcion(cwd, sid))
+	return err == nil && time.Since(st.ModTime()) < 30*time.Minute
+}
+
+// ---------- cargar y cerrar equipos ----------
+
+// cerrarEquipo apaga las consolas (las sesiones quedan guardadas) y el vigía.
+func (a *App) cerrarEquipo() {
+	if a.vig != nil {
+		a.vig.fin.Store(true)
+	}
+	var ts []*Terminal
+	for _, t := range a.terms {
+		if t.rtW > 0 {
+			rl.UnloadRenderTexture(t.rt)
+			t.rtW, t.rtH = 0, 0
+		}
+		ts = append(ts, t)
+	}
+	go func() {
+		for _, t := range ts {
+			if t.cmd != nil && t.cmd.Process != nil && t.viva.Load() {
+				t.cmd.Process.Signal(syscall.SIGHUP)
+			}
+		}
+		time.Sleep(800 * time.Millisecond)
+		for _, t := range ts {
+			t.Cerrar()
+		}
+	}()
+	a.terms, a.orden, a.areaTerm = map[string]*Terminal{}, nil, map[string]rl.Rectangle{}
+	a.arrastre, a.foco, a.sel, a.orqFuera = nil, 0, "", 0
+}
+
+// cargarCasa: el orquestador de la casa, solo, latiendo en el centro.
+func (a *App) cargarCasa() {
+	a.cerrarEquipo()
+	base := dirBase()
+	os.MkdirAll(dirConfigChimu(), 0o755)
+	conf := &Config{ID: "casa", Titulo: "Casa", prefijo: "casa", dirEstado: dirConfigChimu()}
+	var ses map[string]string
+	leerJSON(conf.Estado("json"), &ses)
+	if ses == nil {
+		ses = map[string]string{}
+	}
+	sid, retomar := ses["sesion"], false
+	if sid != "" && fileExists(transcripcion(base, sid)) {
+		retomar = true
+	} else {
+		sid = uuid.NewString()
+	}
+	ses["sesion"] = sid
+	guardarJSON(conf.Estado("json"), ses)
+
+	a.casa, a.proy, a.conf = true, base, conf
+	a.orq = Orq{Nombre: "chimu-casa", Sesion: sid, Cwd: base, Propio: true}
+	a.terms["orquestador"] = NuevaTerminal(comandoCasa(base, sid, retomar), base)
+	a.orden = []string{"orquestador"}
+	a.vig = NuevoVigia(base, conf, "chimu-casa")
+	a.vig.Miembros[0].Nombre = "Casa"
+	go a.vig.Correr()
+	a.esc.Rearmar(a.vig.Miembros, false)
+	a.sel = "orquestador"
+	a.terms["orquestador"].Arrancar()
+	a.proyectos, a.proyListos = listarProyectos(base), a.t
+	rl.SetWindowTitle("Chimu · Casa")
+}
+
+// cargarProyecto: entra a un proyecto; su orquestador toma el mando y los
+// roles se encienden uno por uno.
+func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
+	conf, err := leerConfig(proy)
+	if err != nil {
+		return err
+	}
+	if exec.Command("tmux", "has-session", "-t", "cuadrilla-"+conf.ID).Run() == nil {
+		return fmt.Errorf("el equipo de %s está abierto en tmux (cuadrilla-%s): cerralo antes con «cuadrilla %s --parar»", conf.Titulo, conf.ID, conf.ID)
+	}
+	a.cerrarEquipo()
+	a.casa, a.proy, a.conf = false, proy, conf
+
+	// el orquestador: el que ya tenía el proyecto, o uno propio nuevo
+	ag := agentesVivos()
+	var o Orq
+	leerJSON(conf.Estado("orquestador.json"), &o)
+	if orqFlag != "" && orqFlag != "ninguno" {
+		if x := buscarAgente(ag, orqFlag); x != nil {
+			o = Orq{Nombre: orqFlag, Sesion: x.SessionID, Cwd: x.Cwd}
+		}
+	}
+	nuevoOrq := false
+	if o.Sesion == "" && orqFlag != "ninguno" {
+		o = Orq{Nombre: conf.ID + "-orquestador", Sesion: uuid.NewString(), Cwd: proy, Propio: true}
+		nuevoOrq = true
+	}
+	if orqFlag == "ninguno" {
+		o = Orq{}
+	}
+	if o.Sesion != "" {
+		guardarJSON(conf.Estado("orquestador.json"), o)
+		os.WriteFile(conf.Estado("orquestador"), []byte(o.Nombre+"\n"), 0o644)
+		var argv []string
+		if o.Propio {
+			argv = comandoOrqProyecto(proy, conf, o, !nuevoOrq && fileExists(transcripcion(o.Cwd, o.Sesion)))
+		} else {
+			argv = comandoOrquestador(o)
+		}
+		a.terms["orquestador"] = NuevaTerminal(argv, o.Cwd)
+		a.orden = append(a.orden, "orquestador")
+	}
+	a.orq = o
+
+	ses := map[string]string{}
+	leerJSON(conf.Estado("sesiones.json"), &ses)
+	for _, r := range conf.Roles {
+		sid, ret := prepararSesion(proy, ses, r, nuevo)
+		a.terms[r.ID] = NuevaTerminal(comandoRol(proy, conf, r, o.Nombre, sid, ret), proy)
+		a.orden = append(a.orden, r.ID)
+	}
+	guardarJSON(conf.Estado("sesiones.json"), ses)
+
+	a.vig = NuevoVigia(proy, conf, o.Nombre)
+	go a.vig.Correr()
+	a.esc.Rearmar(a.vig.Miembros, true)
+	if len(a.orden) > 0 {
+		a.sel = a.orden[0]
+	}
+	// el orquestador arranca ya, salvo que su sesión siga abierta en otra
+	// terminal (entonces lo trae vigilarOrquestador cuando se cierre)
+	for _, id := range a.orden {
+		if id == "orquestador" && !o.Propio && buscarAgente(ag, o.Nombre) != nil {
+			continue
+		}
+		a.terms[id].Arrancar()
+	}
+	rl.SetWindowTitle("Chimu · " + conf.Titulo)
+	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// sumarRol enciende en vivo un rol que el orquestador ya agregó al json.
+func (a *App) sumarRol(id string) error {
+	if a.casa {
+		return fmt.Errorf("en la casa no hay equipo: abrí un proyecto primero")
+	}
+	if _, ok := a.terms[id]; ok {
+		return fmt.Errorf("«%s» ya está en el equipo", id)
+	}
+	conf, err := leerConfig(a.proy)
+	if err != nil {
+		return err
+	}
+	var r *Rol
+	for i := range conf.Roles {
+		if conf.Roles[i].ID == id {
+			r = &conf.Roles[i]
+		}
+	}
+	if r == nil {
+		return fmt.Errorf("«%s» no está en %s: agregalo primero", id, conf.archivo)
+	}
+	ses := map[string]string{}
+	leerJSON(conf.Estado("sesiones.json"), &ses)
+	sid, ret := prepararSesion(a.proy, ses, *r, false)
+	guardarJSON(conf.Estado("sesiones.json"), ses)
+	a.conf.Roles = conf.Roles
+	t := NuevaTerminal(comandoRol(a.proy, conf, *r, a.orq.Nombre, sid, ret), a.proy)
+	a.terms[id] = t
+	a.orden = append(a.orden, id)
+	m := &Miembro{ID: r.ID, Nombre: r.Nombre, ModeloTx: r.ModeloTx, Color: colorRol(r.Color), Sesion: conf.ID + "-" + r.ID}
+	a.vig.mu.Lock()
+	a.vig.Miembros = append(a.vig.Miembros, m)
+	a.vig.mu.Unlock()
+	a.esc.Sumar(m)
+	return t.Arrancar()
+}
+
+// sacarRol apaga un rol y lo quita del equipo (también del json).
+func (a *App) sacarRol(id string) error {
+	if id == "orquestador" {
+		return fmt.Errorf("el orquestador no se saca")
+	}
+	t, ok := a.terms[id]
+	if !ok {
+		return fmt.Errorf("«%s» no está en el equipo", id)
+	}
+	if t.rtW > 0 {
+		rl.UnloadRenderTexture(t.rt)
+	}
+	go func() {
+		if t.cmd != nil && t.cmd.Process != nil && t.viva.Load() {
+			t.cmd.Process.Signal(syscall.SIGHUP)
+		}
+		time.Sleep(800 * time.Millisecond)
+		t.Cerrar()
+	}()
+	delete(a.terms, id)
+	var orden []string
+	for _, x := range a.orden {
+		if x != id {
+			orden = append(orden, x)
+		}
+	}
+	a.orden = orden
+	if a.foco >= len(a.orden) {
+		a.foco = 0
+	}
+	a.vig.mu.Lock()
+	var ms []*Miembro
+	for _, m := range a.vig.Miembros {
+		if m.ID != id {
+			ms = append(ms, m)
+		}
+	}
+	a.vig.Miembros = ms
+	a.vig.mu.Unlock()
+	a.esc.Sacar(id)
+	// fuera del json
+	conf, err := leerConfig(a.proy)
+	if err != nil {
+		return err
+	}
+	var roles []Rol
+	for _, r := range conf.Roles {
+		if r.ID != id {
+			roles = append(roles, r)
+		}
+	}
+	conf.Roles = roles
+	a.conf.Roles = roles
+	b, _ := json.MarshalIndent(conf, "", "  ")
+	return os.WriteFile(conf.archivo, append(b, '\n'), 0o644)
+}
+
+// ---------- órdenes desde la consola (chimu abrir, …) ----------
+
+type orden struct {
+	Cmd  string   `json:"cmd"`
+	Args []string `json:"args"`
+	resp chan string
+}
+
+// escuchar atiende el socket de control; cada orden se resuelve en el hilo
+// principal (raylib) y la respuesta vuelve por el mismo socket.
+func (a *App) escuchar() {
+	p := rutaSocket()
+	if c, err := net.Dial("unix", p); err == nil { // ¿otro Chimu abierto?
+		c.Close()
+		fmt.Fprintln(os.Stderr, "aviso: ya hay otro Chimu escuchando órdenes; este no las va a recibir")
+		return
+	}
+	os.Remove(p)
+	l, err := net.Listen("unix", p)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "no pude abrir el socket de órdenes:", err)
+		return
+	}
+	a.socket = l
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			var o orden
+			if err := json.NewDecoder(bufio.NewReader(c)).Decode(&o); err != nil {
+				return
+			}
+			o.resp = make(chan string, 1)
+			a.ordenes <- o
+			select {
+			case r := <-o.resp:
+				c.Write([]byte(r))
+			case <-time.After(15 * time.Second):
+				c.Write([]byte("error: Chimu no respondió"))
+			}
+		}(c)
+	}
+}
+
+// atenderOrdenes: se llama en cada cuadro, en el hilo principal.
+func (a *App) atenderOrdenes() {
+	for {
+		select {
+		case o := <-a.ordenes:
+			o.resp <- a.ejecutar(o)
+		default:
+			// cambios de proyecto pedidos: un segundo después de responder,
+			// para que el que dio la orden reciba la respuesta antes de apagarse
+			if a.cambio != nil && a.t >= a.cambio.cuando {
+				c := a.cambio
+				a.cambio = nil
+				if c.casa {
+					a.cargarCasa()
+				} else if err := a.cargarProyecto(c.proy, false, ""); err != nil {
+					a.aviso, a.avisoHasta = err.Error(), a.t+8
+				}
+			}
+			return
+		}
+	}
+}
+
+type cambioPendiente struct {
+	casa   bool
+	proy   string
+	cuando float32
+}
+
+func (a *App) ejecutar(o orden) string {
+	arg := ""
+	if len(o.Args) > 0 {
+		arg = o.Args[0]
+	}
+	switch o.Cmd {
+	case "abrir":
+		if arg == "" {
+			return "error: falta la ruta del proyecto"
+		}
+		p, err := carpetaProyecto(arg)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		c, err := leerConfig(p)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		a.cambio = &cambioPendiente{proy: p, cuando: a.t + 1}
+		return fmt.Sprintf("Abriendo %s (%d roles): su orquestador toma el mando.", c.Titulo, len(c.Roles))
+	case "casa":
+		if a.casa {
+			return "Ya estás en la casa."
+		}
+		a.cambio = &cambioPendiente{casa: true, cuando: a.t + 1}
+		return "Volviendo a la casa: el equipo se cierra y las sesiones quedan guardadas."
+	case "sumar":
+		if err := a.sumarRol(arg); err != nil {
+			return "error: " + err.Error()
+		}
+		return fmt.Sprintf("«%s» se suma al equipo y arranca su inducción.", arg)
+	case "sacar":
+		if err := a.sacarRol(arg); err != nil {
+			return "error: " + err.Error()
+		}
+		return fmt.Sprintf("«%s» salió del equipo (su sesión queda guardada).", arg)
+	case "estado":
+		var b strings.Builder
+		if a.casa {
+			fmt.Fprintf(&b, "Chimu · en la casa (%s)\n", a.proy)
+		} else {
+			fmt.Fprintf(&b, "Chimu · %s (%s)\n", a.conf.Titulo, a.proy)
+		}
+		a.vig.mu.Lock()
+		for _, m := range a.vig.Miembros {
+			est := map[string]string{"busy": "trabajando", "idle": "esperando", "apagado": "apagado", "": "apagado"}[m.Estado]
+			if est == "" {
+				est = m.Estado
+			}
+			fmt.Fprintf(&b, "  %-12s %-11s %s\n", m.ID, est, m.ModeloTx)
+		}
+		a.vig.mu.Unlock()
+		return b.String()
+	}
+	return "error: no conozco la orden «" + o.Cmd + "»"
+}
+
+// cliente: `chimu <orden> …` desde una consola habla con el Chimu abierto.
+func cliente(args []string) int {
+	if args[0] == "proyectos" {
+		for _, p := range listarProyectos(dirBase()) {
+			if p.Equipo {
+				nota := ""
+				if p.Viejo {
+					nota = " (equipo con el formato viejo, cuadrilla.json)"
+				}
+				fmt.Printf("● %-24s %s — equipo de %d roles%s\n", p.Nombre, p.Ruta, p.Roles, nota)
+			} else {
+				fmt.Printf("○ %-24s %s — sin equipo\n", p.Nombre, p.Ruta)
+			}
+		}
+		return 0
+	}
+	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Chimu no está abierto (abrilo con «chimu»).")
+		return 1
+	}
+	defer c.Close()
+	json.NewEncoder(c).Encode(orden{Cmd: args[0], Args: args[1:]})
+	c.(*net.UnixConn).CloseWrite()
+	b, _ := bufio.NewReader(c).ReadString(0)
+	fmt.Println(strings.TrimRight(b, "\n"))
+	if strings.HasPrefix(b, "error") {
+		return 1
+	}
+	return 0
+}
+
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true}
+
+// ---------- la casa en pantalla ----------
+
+// panelProyectos: el listado; clic en uno con equipo entra, en uno sin
+// equipo le pide al orquestador de la casa que haga la inducción.
+func (a *App) panelProyectos(r rl.Rectangle) {
+	if a.t-a.proyListos > 3 {
+		a.proyectos, a.proyListos = listarProyectos(dirBase()), a.t
+	}
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "PROYECTOS // "+mayus(dirBase()), rl.Color{255, 159, 67, 255}, a.t)
+	f := a.fUIc
+	lh := float32(f.Tam) + 10
+	mp := rl.GetMousePosition()
+	clic := rl.IsMouseButtonPressed(rl.MouseButtonLeft) && rl.CheckCollisionPointRec(mp, in)
+	if rl.CheckCollisionPointRec(mp, in) {
+		a.proyDesp -= rl.GetMouseWheelMove() * lh * 2
+	}
+	alto := float32(len(a.proyectos)) * lh
+	a.proyDesp = float32(clampF(float64(a.proyDesp), 0, float64(max(0, alto-in.Height))))
+	rl.BeginScissorMode(int32(in.X), int32(in.Y), int32(in.Width), int32(in.Height))
+	y := in.Y - a.proyDesp
+	for _, p := range a.proyectos {
+		fila := rl.Rectangle{X: in.X, Y: y, Width: in.Width, Height: lh - 2}
+		enc := rl.CheckCollisionPointRec(mp, fila) && rl.CheckCollisionPointRec(mp, in)
+		if enc {
+			rl.DrawRectangleRec(fila, rl.Color{255, 0, 64, 40})
+		}
+		ic, col := "○", tenue
+		det := "sin equipo · clic: convertir"
+		if p.Equipo {
+			ic, col = "●", rl.Color{255, 159, 67, 255}
+			det = fmt.Sprintf("%d roles · clic: entrar", p.Roles)
+		}
+		f.Texto(ic+" "+p.Nombre, in.X+8, y+5, map[bool]rl.Color{true: textoUI, false: col}[p.Equipo])
+		dw := f.Medir(det)
+		f.Texto(det, in.X+in.Width-dw-8, y+5, col)
+		if enc && clic {
+			a.elegirProyecto(p)
+		}
+		y += lh
+	}
+	rl.EndScissorMode()
+}
+
+func clampF(x, lo, hi float64) float64 {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+
+func (a *App) elegirProyecto(p InfoProyecto) {
+	if p.Equipo {
+		a.cambio = &cambioPendiente{proy: p.Ruta, cuando: a.t}
+		return
+	}
+	t := a.terms["orquestador"]
+	if t == nil || !t.viva.Load() {
+		return
+	}
+	t.Pegar(fmt.Sprintf("Quiero convertir «%s» en proyecto de Chimu: hacé la inducción.", p.Ruta))
+	t.enviar(ultraviolet.KeyPressEvent{Code: ultraviolet.KeyEnter})
+	a.enfocar("orquestador")
+}
+
+// botonCasa: en un proyecto, vuelve a la casa.
+func (a *App) botonCasa(x, y float32) float32 {
+	s := "◀ CASA"
+	w := a.fUI.Medir(s) + 24
+	r := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}
+	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	fondo := rl.Color{40, 0, 16, 220}
+	if enc {
+		fondo = rl.Color{110, 0, 36, 240}
+	}
+	chaflan(r.X, r.Y, r.Width, r.Height, 6, fondo, rojoNeon)
+	a.fUI.Texto(s, r.X+12, r.Y+5, textoUI)
+	if enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && a.cambio == nil {
+		a.cambio = &cambioPendiente{casa: true, cuando: a.t}
+	}
+	return w
+}
