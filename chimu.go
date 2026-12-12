@@ -279,6 +279,7 @@ func (a *App) cargarCasa() {
 	guardarJSON(conf.Estado("json"), ses)
 
 	a.casa, a.proy, a.conf = true, base, conf
+	confiarCarpeta(base)
 	a.orq = Orq{Nombre: "chimu-manager", Sesion: sid, Cwd: base, Propio: true}
 	a.terms["orquestador"] = NuevaTerminal(comandoCasa(base, sid, retomar), base)
 	a.orden = []string{"orquestador"}
@@ -305,6 +306,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 	a.cerrarEquipo()
 	a.casa, a.proy, a.conf = false, proy, conf
 	recordarProyecto(proy)
+	confiarCarpeta(proy) // elegir el proyecto en Chimu cuenta como «sí, confío»
 
 	// el orquestador: el que ya tenía el proyecto, o uno propio nuevo
 	ag := agentesVivos()
@@ -324,6 +326,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 		o = Orq{}
 	}
 	if o.Sesion != "" {
+		confiarCarpeta(o.Cwd)
 		guardarJSON(conf.Estado("orquestador.json"), o)
 		os.WriteFile(conf.Estado("orquestador"), []byte(o.Nombre+"\n"), 0o644)
 		var argv []string

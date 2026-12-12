@@ -30,6 +30,8 @@ La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
     chimu sumar <rol>      # encender en vivo un rol ya agregado a .claude/chimu.json
     chimu sacar <rol>      # apagarlo y quitarlo del equipo
 
+**Confianza en las carpetas.** Elegir un proyecto en Chimu cuenta como el «sí, confío» que Claude Code pide la primera vez que abre una carpeta: antes de lanzar a los agentes, Chimu marca la carpeta como de confianza en `~/.claude.json` (solo agrega esa marca; el resto del archivo queda igual). Así no pregunta cada agente.
+
 **Tu perfil** (`~/.config/chimu/perfil.json`): cómo te llaman los agentes y en qué idioma te hablan. Si no está, el nombre sale de tu usuario del sistema y el idioma de `LANG`.
 
     {"nombre": "Ana", "idioma": "castellano"}
