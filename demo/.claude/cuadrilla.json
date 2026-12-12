@@ -1,0 +1,59 @@
+{
+  "id": "demo",
+  "titulo": "Demo",
+  "pedidos": "doc/93-pedidos.md",
+  "roles": [
+    {
+      "id": "programador",
+      "nombre": "Programador",
+      "modelo": "x",
+      "modelo_txt": "bash",
+      "color": "cian",
+      "seccion": "",
+      "comando": [
+        "bash",
+        "--norc",
+        "-i"
+      ]
+    },
+    {
+      "id": "tester",
+      "nombre": "Tester",
+      "modelo": "x",
+      "modelo_txt": "bash",
+      "color": "amarillo",
+      "seccion": "",
+      "comando": [
+        "bash",
+        "--norc",
+        "-i"
+      ]
+    },
+    {
+      "id": "disenador",
+      "nombre": "Diseñador",
+      "modelo": "x",
+      "modelo_txt": "htop",
+      "color": "magenta",
+      "seccion": "",
+      "comando": [
+        "htop"
+      ]
+    },
+    {
+      "id": "sonidista",
+      "nombre": "Sonidista",
+      "modelo": "x",
+      "modelo_txt": "Haiku 5.5",
+      "color": "verde",
+      "seccion": "",
+      "comando": [
+        "claude",
+        "-n",
+        "demo-sonidista",
+        "--model",
+        "claude-haiku-5-5"
+      ]
+    }
+  ]
+}

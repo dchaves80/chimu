@@ -1,0 +1,33 @@
+# Chimu チーム
+
+Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpunk.
+
+*Chimu* (チーム) es "equipo" en japonés. Cada agente es una **entidad de energía** en 3D que late, se mueve y reacciona a lo que hace, y tiene su **consola real** adentro de la app: hablás con ellos ahí mismo, sin tmux ni ventanas sueltas.
+
+## Qué hace hoy
+- **Consolas embebidas.** Cada rol corre su `claude` en una pty dentro de la app (creack/pty + charmbracelet/x/vt), dibujada celda por celda. Mouse y foco llegan al programa, repetición de teclas propia, títulos filtrados antes del emulador, texto atenuado, cajas y bloques dibujados a mano para que empalmen.
+- **El núcleo.** Cada agente es una entidad (shader de núcleo vivo, anillos, armazón propio, partículas, bloom) que reacciona a su estado (`claude agents --json`), a su transcripción y a lo que escribe su consola: escaneo al leer, chispas al editar, descarga al correr comandos, satélite al lanzar subagentes, remolino al pensar. Los mensajes entre agentes viajan como rayos en arco.
+- **El orquestador** tiene su propia pestaña: si su sesión está abierta en otra terminal, la app espera y la retoma cuando se cierra.
+- **Señales y pedidos** del proyecto, y un **panel de opciones** de la letra (Alt+O): tamaño, cara, grosor, nitidez, brillo y contraste del borde.
+
+## Uso
+    go build -o chimu .
+    ./chimu <proyecto> [--nuevo] [--orquestador NOMBRE] [--forzar] [--autoprueba] [--simular]
+
+El proyecto define su equipo en `.claude/cuadrilla.json` (ver `demo/`, un equipo de prueba con bash, htop y un Claude Haiku).
+
+Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
+
+Diagnóstico: `--autoprueba` (≈6 s; con `CUADRILLA_MUESTRA=x.png` guarda un recorte de la primera consola) y `--sonda <dir> <texto> <programa…>` (corre un programa sin ventana y vuelca lo que dibuja y lo que manda).
+
+## Hacia dónde va
+1. Abrís `chimu` y aparece **solo el orquestador**, latiendo en el centro, con el **listado de proyectos**.
+2. Le pedís un proyecto (o que lo busque, o le das la ruta) y **arma el equipo**: propone los roles, los aprobás y se van encendiendo.
+3. Después le pedís especialistas, sacar o sumar gente, y **reuniones de equipo** para definir cómo se documenta y cómo se trabaja en ese proyecto.
+
+Un orquestador por proyecto, con su propia memoria; un proyecto activo a la vez.
+
+## Historia
+- **POC 1:** ventana, consolas reales, entidades, señales y pedidos.
+- **POC 2:** bloom y reacción por tipo de herramienta; rayos de mensajes.
+- **POC 3:** un equipo real trabajando adentro; pestaña del orquestador; letra nítida y opciones.

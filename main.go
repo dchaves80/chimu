@@ -1,0 +1,808 @@
+package main
+
+// Chimu (チーム): el equipo de Claude de un proyecto, en una sola ventana.
+//
+//   chimu <proyecto> [--nuevo] [--orquestador NOMBRE] [--forzar]
+//
+// Cada rol corre su sesión de Claude adentro de la app; la escena muestra a
+// cada agente como una entidad de energía que reacciona a lo que hace.
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	ultraviolet "github.com/charmbracelet/ultraviolet"
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+type App struct {
+	proy    string
+	conf    *Config
+	vig     *Vigia
+	esc     *Escena
+	terms   map[string]*Terminal
+	orden   []string // ids de roles con terminal, en orden
+	foco    int
+	mosaico bool
+	sel     string
+	// fuentes
+	fT, fTb, fTm, fTmb *Fuente // terminal (grande y de mosaico)
+	fUI, fUIc, fTit    *Fuente
+	// áreas de este cuadro
+	areaEsc  rl.Rectangle
+	areaTerm map[string]rl.Rectangle
+	arrastre *struct {
+		id     string
+		x0, y0 int
+		prog   bool
+	}
+	escDrag    *rl.Vector2
+	escMovio   bool
+	orq        Orq
+	opc        Opciones
+	opcAbierta bool
+	orqFuera   float32 // segundos que el orquestador lleva cerrado afuera
+	t          float32
+}
+
+func valor(args []string, flag string) string {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func tiene(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println("uso: chimu <proyecto> [--nuevo] [--orquestador NOMBRE] [--forzar]")
+		return
+	}
+	if args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
+		sonda(args[1], args[3:], args[2])
+		return
+	}
+	proy, err := carpetaProyecto(args[0])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	conf, err := leerConfig(proy)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if exec.Command("tmux", "has-session", "-t", "cuadrilla-"+conf.ID).Run() == nil && !tiene(args, "--forzar") {
+		fmt.Fprintf(os.Stderr, "El equipo de %s ya está abierto en tmux (cuadrilla-%s). Cerralo antes con «cuadrilla %s --parar».\n", conf.Titulo, conf.ID, args[0])
+		os.Exit(1)
+	}
+	ag := agentesVivos()
+	orq := valor(args, "--orquestador")
+	if orq == "" {
+		orq = sesionPadre(ag)
+	}
+	if orq != "" {
+		os.WriteFile(estadoArch(proy, "cuadrilla.orquestador"), []byte(orq+"\n"), 0o644)
+	} else {
+		b, _ := os.ReadFile(estadoArch(proy, "cuadrilla.orquestador"))
+		orq = strings.TrimSpace(string(b))
+	}
+
+	a := &App{proy: proy, conf: conf, terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}}
+
+	// el orquestador también tiene su pestaña: si está abierto en otra terminal
+	// se espera; cuando esa se cierra, se retoma su sesión acá, con su memoria.
+	var o Orq
+	leerJSON(estadoArch(proy, "cuadrilla.orquestador.json"), &o)
+	if x := buscarAgente(ag, orq); x != nil {
+		o = Orq{Nombre: orq, Sesion: x.SessionID, Cwd: x.Cwd}
+		guardarJSON(estadoArch(proy, "cuadrilla.orquestador.json"), o)
+	}
+	if o.Sesion != "" {
+		if orq == "" {
+			orq = o.Nombre
+		}
+		a.orq = o
+		a.terms["orquestador"] = NuevaTerminal(comandoOrquestador(o), o.Cwd)
+		a.orden = append(a.orden, "orquestador")
+	}
+	ses := map[string]string{}
+	leerJSON(estadoArch(proy, "cuadrilla.sesiones.json"), &ses)
+	for _, r := range conf.Roles {
+		sid, ret := prepararSesion(proy, ses, r, tiene(args, "--nuevo"))
+		argv := comandoRol(proy, conf, r, orq, sid, ret)
+		a.terms[r.ID] = NuevaTerminal(argv, proy)
+		a.orden = append(a.orden, r.ID)
+		como := "sesión nueva"
+		if ret {
+			como = "retoma su sesión"
+		}
+		fmt.Printf("  · %s-%s (%s): %s\n", conf.ID, r.ID, r.ModeloTx, como)
+	}
+	guardarJSON(estadoArch(proy, "cuadrilla.sesiones.json"), ses)
+	fmt.Printf("Equipo de %s. Orquestador: %s\n", conf.Titulo, map[bool]string{true: orq, false: "(ninguno)"}[orq != ""])
+
+	a.vig = NuevoVigia(proy, conf, orq)
+	go a.vig.Correr()
+	if tiene(args, "--simular") {
+		go a.vig.Simular()
+	}
+
+	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagMsaa4xHint | rl.FlagVsyncHint | rl.FlagWindowHighdpi)
+	rl.SetTraceLogLevel(rl.LogError)
+	rl.InitWindow(1600, 960, "Chimu · "+conf.Titulo)
+	rl.SetExitKey(0)
+	rl.MaximizeWindow()
+	rl.SetTargetFPS(60)
+
+	a.opc = cargarOpciones()
+	a.aplicarOpciones()
+	a.fUI, a.fUIc, a.fTit = fuenteMono(20, true), fuenteMono(18, false), fuenteMono(30, true)
+	// en pantallas anchas arranca en mosaico: un Claude de 250 columnas no se lee
+	a.mosaico = rl.GetMonitorWidth(rl.GetCurrentMonitor()) >= 2560
+	a.esc = NuevaEscena(a.vig.Miembros)
+	if len(a.orden) > 0 {
+		a.sel = a.orden[0]
+	}
+	for _, id := range a.orden {
+		if id != "orquestador" {
+			a.terms[id].Arrancar()
+		}
+	}
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	salir := false
+	go func() { <-sig; salir = true }()
+
+	prueba := tiene(args, "--autoprueba")
+	inicio := time.Now()
+	cuadros := 0
+	for !rl.WindowShouldClose() && !salir {
+		a.cuadro()
+		cuadros++
+		if prueba && a.autoprueba(time.Since(inicio), cuadros) {
+			break
+		}
+	}
+	for _, t := range a.terms {
+		if t.cmd != nil && t.cmd.Process != nil && t.viva.Load() {
+			t.cmd.Process.Signal(syscall.SIGHUP)
+		}
+	}
+	time.Sleep(600 * time.Millisecond)
+	for _, t := range a.terms {
+		t.Cerrar()
+	}
+	rl.CloseWindow()
+}
+
+func (a *App) termFoco() *Terminal {
+	if a.foco < 0 || a.foco >= len(a.orden) {
+		return nil
+	}
+	return a.terms[a.orden[a.foco]]
+}
+
+func (a *App) enfocar(id string) {
+	for i, x := range a.orden {
+		if x == id {
+			a.foco = i
+		}
+	}
+	a.sel = id
+}
+
+func (a *App) cuadro() {
+	dt := rl.GetFrameTime()
+	a.t += dt
+	for _, f := range []*Fuente{a.fT, a.fTb, a.fTm, a.fTmb, a.fUI, a.fUIc, a.fTit} {
+		f.Actualizar()
+	}
+	W, H := float32(rl.GetScreenWidth()), float32(rl.GetScreenHeight())
+
+	// estado del equipo
+	a.vig.mu.Lock()
+	evs := append([]Evento(nil), a.vig.Eventos...)
+	peds := append([]Pedido(nil), a.vig.Pedidos...)
+	git := append([]string(nil), a.vig.Git...)
+	for _, m := range a.vig.Miembros {
+		if t, ok := a.terms[m.ID]; ok && m.Estado == "apagado" && t.viva.Load() && !a.vig.sim {
+			m.Estado = "idle"
+		}
+	}
+	a.vig.mu.Unlock()
+	a.vigilarOrquestador(dt)
+	for _, e := range a.vig.Nuevos() {
+		a.esc.Reaccionar(e)
+	}
+	habla := map[string]float32{}
+	for id, t := range a.terms {
+		b := t.Actividad()
+		if b > 0 {
+			habla[id] = float32(math.Min(1, float64(b)/600))
+		}
+	}
+	a.esc.Actualizar(dt, habla)
+
+	// disposición
+	top, pie := float32(52), float32(30)
+	izq := float32(math.Max(480, math.Min(float64(W)*0.36, 760)))
+	m := float32(14)
+	altoCuerpo := H - top - pie
+	altoEsc := float32(math.Floor(float64(altoCuerpo * 0.56)))
+	a.areaEsc = rl.Rectangle{X: m, Y: top + m, Width: izq - m, Height: altoEsc - m}
+	restoY := top + altoEsc + m
+	restoH := H - pie - restoY - m
+	areaSen := rl.Rectangle{X: m, Y: restoY, Width: izq - m, Height: restoH*0.58 - m/2}
+	areaPed := rl.Rectangle{X: m, Y: restoY + restoH*0.58 + m/2, Width: izq - m, Height: restoH*0.42 - m/2}
+	areaDer := rl.Rectangle{X: izq + m, Y: top + m, Width: W - izq - 2*m, Height: altoCuerpo - m*2}
+
+	a.entrada(areaDer)
+
+	rl.BeginDrawing()
+	fondo(int32(W), int32(H), a.t)
+	a.barraSuperior(W, top, evs)
+
+	// escena
+	in := panel(a.fUI, a.areaEsc.X, a.areaEsc.Y, a.areaEsc.Width, a.areaEsc.Height, "NÚCLEO // "+mayus(a.conf.Titulo), rojoNeon, a.t)
+	tex := a.esc.Dibujar(int32(in.Width), int32(in.Height+10), a.sel, a.fUI, a.fUIc)
+	rl.DrawTexturePro(tex, rl.Rectangle{Width: float32(tex.Width), Height: -float32(tex.Height)},
+		rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}, rl.Vector2{}, 0, rl.White)
+	a.areaEsc = rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}
+
+	a.senales(areaSen, evs)
+	a.pedidos(areaPed, peds)
+	a.terminales(areaDer)
+	a.pie(W, H, pie, git)
+	if a.opcAbierta {
+		a.panelOpciones(W, H)
+	}
+	rl.EndDrawing()
+}
+
+func (a *App) barraSuperior(W, h float32, evs []Evento) {
+	rl.DrawRectangle(0, 0, int32(W), int32(h), rl.Color{8, 0, 6, 255})
+	rl.DrawRectangle(0, int32(h-2), int32(W), 2, rojoNeon)
+	rl.DrawRectangleGradientH(0, int32(h-2), int32(W/2), 2, cianNeon, rojoNeon)
+	x := float32(18)
+	// logo con glitch
+	g := float32(0)
+	if math.Mod(float64(a.t), 4.2) < 0.12 {
+		g = 3
+	}
+	a.fTit.Texto("◢◤ CHIMU チーム", x+g, 13, rl.Color{0, 240, 255, 160})
+	x += a.fTit.Texto("◢◤ CHIMU チーム", x, 13, rojoNeon) + 18
+	a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI)
+	// contadores
+	trab, linea := 0, 0
+	for _, m := range a.vig.Miembros {
+		if m.Estado == "busy" {
+			trab++
+		}
+		if m.Estado != "apagado" && m.Estado != "" {
+			linea++
+		}
+	}
+	s := fmt.Sprintf("%d EN LÍNEA  ·  %d TRABAJANDO", linea, trab)
+	cx := W/2 - a.fUI.Medir(s)/2
+	a.fUI.Texto(s, cx, 19, cianNeon)
+	hora := time.Now().Format("15:04:05")
+	hx := W - a.fTit.Medir(hora) - 20
+	a.fTit.Texto(hora, hx, 13, textoUI)
+	a.botonOpciones(hx-24, 11)
+}
+
+func (a *App) pie(W, H, h float32, git []string) {
+	y := H - h
+	rl.DrawRectangle(0, int32(y), int32(W), int32(h), rl.Color{8, 0, 6, 255})
+	rl.DrawRectangle(0, int32(y), int32(W), 1, rl.Color{255, 0, 64, 120})
+	ay := "ALT+1…9 AGENTE   ALT+G MOSAICO   CTRL+SHIFT+V PEGAR   ARRASTRAR: COPIAR   RUEDA: HISTORIAL   ALT+O OPCIONES   F11 PANTALLA"
+	a.fUIc.Texto(ay, 16, y+8, tenue)
+	if len(git) > 0 {
+		s := "⎇ " + git[0]
+		a.fUIc.Texto(s, W-a.fUIc.Medir(s)-16, y+8, rl.Color{255, 159, 67, 220})
+	}
+}
+
+func (a *App) nombreDe(id string) (string, rl.Color) {
+	for _, m := range a.vig.Miembros {
+		if m.ID == id {
+			return mayus(m.Nombre), colorDe(m.Color, 255)
+		}
+	}
+	return mayus(id), textoUI
+}
+
+func (a *App) senales(r rl.Rectangle, evs []Evento) {
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "SEÑALES", cianNeon, a.t)
+	f := a.fUIc
+	lh := float32(f.Tam) + 4
+	y := in.Y + in.Height
+	rl.BeginScissorMode(int32(in.X), int32(in.Y), int32(in.Width), int32(in.Height))
+	for i := len(evs) - 1; i >= 0 && y > in.Y; i-- {
+		e := evs[i]
+		if e.Tipo == "texto" && e.Quien != "orquestador" {
+			// los textos de los roles hacen ruido: se muestran solo herramientas y mensajes
+		}
+		nom, col := a.nombreDe(e.Quien)
+		cab := e.Cuando.Local().Format("15:04") + " " + nom
+		cuerpo := ""
+		switch e.Tipo {
+		case "mensaje":
+			dn, _ := a.nombreDe(e.Para)
+			if e.Para == "" {
+				dn = "?"
+			}
+			cuerpo = "✉ → " + dn + ": " + e.Detalle
+		case "herramienta":
+			cuerpo = iconoHerr(e.Herr) + " " + e.Herr
+			if e.Detalle != "" {
+				cuerpo += ": " + e.Detalle
+			}
+		default:
+			cuerpo = "› " + e.Detalle
+		}
+		ancho := in.Width - f.Medir(cab) - 10
+		lineas := acomodar(f, cuerpo, ancho)
+		if len(lineas) > 4 {
+			lineas = append(lineas[:3], lineas[3]+" …")
+		}
+		alto := lh * float32(len(lineas))
+		y -= alto + 3
+		f.Texto(e.Cuando.Local().Format("15:04"), in.X, y, tenue)
+		f.Texto(nom, in.X+f.Medir("00:00 "), y, col)
+		cc := textoUI
+		if e.Tipo == "mensaje" {
+			cc = rl.Color{255, 230, 150, 255}
+		}
+		for k, l := range lineas {
+			f.Texto(l, in.X+f.Medir(cab)+10, y+float32(k)*lh, cc)
+		}
+	}
+	rl.EndScissorMode()
+}
+
+func estadoUltimo(e string) string {
+	l := strings.ToLower(e)
+	claves := []string{"abierto", "en curso", "para verificar", "verificado", "con errores", "hecho", "trabado", "suspendido"}
+	mejor, pos := "", -1
+	for _, k := range claves {
+		if i := strings.LastIndex(l, k); i > pos {
+			// "para verificar" contiene "verificar", no "verificado": sin choque
+			mejor, pos = k, i
+		}
+	}
+	if mejor == "" {
+		return e
+	}
+	return mejor
+}
+
+func (a *App) pedidos(r rl.Rectangle, ps []Pedido) {
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, "PEDIDOS", rl.Color{255, 159, 67, 255}, a.t)
+	f := a.fUIc
+	lh := float32(f.Tam) + 4
+	y := in.Y
+	rl.BeginScissorMode(int32(in.X), int32(in.Y), int32(in.Width), int32(in.Height))
+	// los abiertos primero, después los últimos hechos
+	var orden []Pedido
+	for i := len(ps) - 1; i >= 0; i-- {
+		if estadoUltimo(ps[i].Estado) != "hecho" {
+			orden = append(orden, ps[i])
+		}
+	}
+	for i := len(ps) - 1; i >= 0; i-- {
+		if estadoUltimo(ps[i].Estado) == "hecho" {
+			orden = append(orden, ps[i])
+		}
+	}
+	for _, p := range orden {
+		if y > in.Y+in.Height {
+			break
+		}
+		est := estadoUltimo(p.Estado)
+		col, ic := colorEstadoPedido(est)
+		cab := ic + " " + p.N + " "
+		f.Texto(cab, in.X, y, col)
+		que := strings.ReplaceAll(strings.ReplaceAll(p.Que, "**", ""), "`", "")
+		lineas := acomodar(f, que+"  ["+mayus(est)+"]", in.Width-f.Medir(cab))
+		if len(lineas) > 3 {
+			lineas = append(lineas[:2], lineas[2]+" …")
+		}
+		for k, l := range lineas {
+			c := textoUI
+			if est == "hecho" {
+				c = tenue
+			}
+			f.Texto(l, in.X+f.Medir(cab), y+float32(k)*lh, c)
+		}
+		y += lh*float32(len(lineas)) + 4
+	}
+	rl.EndScissorMode()
+}
+
+func (a *App) colorRolID(id string) rl.Color {
+	_, c := a.nombreDe(id)
+	return c
+}
+
+func (a *App) terminales(r rl.Rectangle) {
+	a.areaTerm = map[string]rl.Rectangle{}
+	if len(a.orden) == 0 {
+		return
+	}
+	// pestañas
+	x := r.X
+	for i, id := range a.orden {
+		nom, col := a.nombreDe(id)
+		est := ""
+		for _, m := range a.vig.Miembros {
+			if m.ID == id {
+				est = m.Estado
+			}
+		}
+		punto := "○"
+		if est == "busy" {
+			punto = string("◐◓◑◒"[int(a.t*6)%4*3 : int(a.t*6)%4*3+3])
+		} else if est == "idle" {
+			punto = "●"
+		}
+		s := fmt.Sprintf("%d %s %s", i+1, punto, nom)
+		w := a.fUI.Medir(s) + 28
+		activa := i == a.foco
+		fondo := rl.Color{col.R / 8, col.G / 8, col.B / 8, 255}
+		borde := rl.Color{col.R, col.G, col.B, 110}
+		if activa {
+			fondo = rl.Color{col.R / 3, col.G / 3, col.B / 3, 255}
+			borde = col
+		}
+		chaflan(x, r.Y, w, 30, 8, fondo, borde)
+		c := col
+		if !activa {
+			c = rl.Color{col.R, col.G, col.B, 170}
+		}
+		a.fUI.Texto(s, x+14, r.Y+5, c)
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) && rl.CheckCollisionPointRec(rl.GetMousePosition(), rl.Rectangle{X: x, Y: r.Y, Width: w, Height: 30}) {
+			a.enfocar(id)
+		}
+		x += w + 8
+	}
+	modo := "◫ MOSAICO"
+	if a.mosaico {
+		modo = "▣ UNO"
+	}
+	mw := a.fUI.Medir(modo) + 24
+	mr := rl.Rectangle{X: r.X + r.Width - mw, Y: r.Y, Width: mw, Height: 30}
+	chaflan(mr.X, mr.Y, mr.Width, mr.Height, 8, rl.Color{0, 30, 36, 255}, cianNeon)
+	a.fUI.Texto(modo, mr.X+12, r.Y+5, cianNeon)
+	if rl.IsMouseButtonPressed(rl.MouseButtonLeft) && rl.CheckCollisionPointRec(rl.GetMousePosition(), mr) {
+		a.mosaico = !a.mosaico
+	}
+
+	area := rl.Rectangle{X: r.X, Y: r.Y + 44, Width: r.Width, Height: r.Height - 44}
+	if !a.mosaico {
+		a.dibujarTerm(a.orden[a.foco], area, a.fT, a.fTb, true)
+		return
+	}
+	n := len(a.orden)
+	cols := int(math.Ceil(math.Sqrt(float64(n))))
+	filas := (n + cols - 1) / cols
+	gw := (area.Width - float32(cols-1)*12) / float32(cols)
+	gh := (area.Height - float32(filas-1)*16) / float32(filas)
+	for i, id := range a.orden {
+		cx := area.X + float32(i%cols)*(gw+12)
+		cy := area.Y + float32(i/cols)*(gh+16)
+		a.dibujarTerm(id, rl.Rectangle{X: cx, Y: cy, Width: gw, Height: gh}, a.fTm, a.fTmb, i == a.foco)
+	}
+}
+
+func (a *App) dibujarTerm(id string, r rl.Rectangle, f, fb *Fuente, foco bool) {
+	t := a.terms[id]
+	nom, col := a.nombreDe(id)
+	tit := nom
+	if t.Titulo != "" {
+		tit += " // " + mayus(strings.TrimSpace(t.Titulo))
+	}
+	ac := col
+	if !foco {
+		ac = rl.Color{col.R, col.G, col.B, 120}
+	}
+	in := panel(a.fUI, r.X, r.Y, r.Width, r.Height, tit, ac, a.t)
+	t.Ajustar(f, in.Width, in.Height)
+	a.areaTerm[id] = in
+	t.Dibujar(f, fb, in.X, in.Y, foco, col)
+}
+
+// ---------- entrada ----------
+
+var teclasEspeciales = map[int32]rune{
+	rl.KeyEnter: ultraviolet.KeyEnter, rl.KeyKpEnter: ultraviolet.KeyEnter, rl.KeyBackspace: ultraviolet.KeyBackspace,
+	rl.KeyTab: ultraviolet.KeyTab, rl.KeyEscape: ultraviolet.KeyEscape, rl.KeyUp: ultraviolet.KeyUp,
+	rl.KeyDown: ultraviolet.KeyDown, rl.KeyLeft: ultraviolet.KeyLeft, rl.KeyRight: ultraviolet.KeyRight,
+	rl.KeyHome: ultraviolet.KeyHome, rl.KeyEnd: ultraviolet.KeyEnd, rl.KeyPageUp: ultraviolet.KeyPgUp,
+	rl.KeyPageDown: ultraviolet.KeyPgDown, rl.KeyDelete: ultraviolet.KeyDelete, rl.KeyInsert: ultraviolet.KeyInsert,
+	rl.KeyF1: ultraviolet.KeyF1, rl.KeyF2: ultraviolet.KeyF2, rl.KeyF3: ultraviolet.KeyF3, rl.KeyF4: ultraviolet.KeyF4,
+	rl.KeyF5: ultraviolet.KeyF5, rl.KeyF6: ultraviolet.KeyF6, rl.KeyF7: ultraviolet.KeyF7, rl.KeyF8: ultraviolet.KeyF8,
+	rl.KeyF9: ultraviolet.KeyF9, rl.KeyF10: ultraviolet.KeyF10, rl.KeyF12: ultraviolet.KeyF12,
+}
+
+// pulsada: la tecla recién apretada, o mantenida (repite sola: 0,4 s de
+// espera y después 30 por segundo), sin depender de la repetición del sistema.
+var teclaDesde = map[int32]float64{}
+
+func pulsada(k int32) bool {
+	ahora := rl.GetTime()
+	if rl.IsKeyPressed(k) {
+		teclaDesde[k] = ahora
+		return true
+	}
+	if !rl.IsKeyDown(k) {
+		delete(teclaDesde, k)
+		return false
+	}
+	t0, ok := teclaDesde[k]
+	if !ok {
+		return false
+	}
+	if ahora-t0 < 0.4 {
+		return false
+	}
+	teclaDesde[k] = ahora - 0.4 + 1.0/30 // la próxima, en 1/30 s
+	return true
+}
+
+func (a *App) entrada(areaDer rl.Rectangle) {
+	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+	t := a.termFoco()
+
+	// atajos de la app
+	if rl.IsKeyPressed(rl.KeyF11) {
+		rl.ToggleBorderlessWindowed()
+	}
+	if alt && rl.IsKeyPressed(rl.KeyO) {
+		a.opcAbierta = !a.opcAbierta
+	}
+	if a.opcAbierta { // con el panel abierto, nada va a las consolas
+		if rl.IsKeyPressed(rl.KeyEscape) {
+			a.opcAbierta = false
+		}
+		for rl.GetCharPressed() != 0 {
+		}
+		return
+	}
+	if alt {
+		for i := 0; i < 9 && i < len(a.orden); i++ {
+			if rl.IsKeyPressed(rl.KeyOne + int32(i)) {
+				a.enfocar(a.orden[i])
+			}
+		}
+		if rl.IsKeyPressed(rl.KeyG) {
+			a.mosaico = !a.mosaico
+		}
+	}
+	// el texto (se descarta si hay Alt o Ctrl: son atajos)
+	for {
+		r := rl.GetCharPressed()
+		if r == 0 {
+			break
+		}
+		if t != nil && !alt && !ctrl {
+			t.Texto(string(rune(r)))
+		}
+	}
+	if t == nil {
+		return
+	}
+	if ctrl && shift && rl.IsKeyPressed(rl.KeyV) {
+		t.Pegar(rl.GetClipboardText())
+	} else if ctrl && shift && rl.IsKeyPressed(rl.KeyC) {
+		if s := t.TextoSeleccion(); s != "" {
+			rl.SetClipboardText(s)
+		}
+	} else if ctrl && !alt {
+		for k := rl.KeyA; k <= rl.KeyZ; k++ {
+			if pulsada(int32(k)) && !(shift && (k == rl.KeyV || k == rl.KeyC)) {
+				t.enviar(ultraviolet.KeyPressEvent{Code: rune('a' + (k - rl.KeyA)), Mod: ultraviolet.ModCtrl})
+			}
+		}
+	}
+	if shift && pulsada(rl.KeyPageUp) {
+		t.Desplazar(t.rows / 2)
+	} else if shift && pulsada(rl.KeyPageDown) {
+		t.Desplazar(-t.rows / 2)
+	} else {
+		for k, code := range teclasEspeciales {
+			if pulsada(k) {
+				if !t.viva.Load() && code == ultraviolet.KeyEnter {
+					if t.Aviso == "" { // el orquestador no se reabre a mano: lo trae vigilarOrquestador
+						t.Arrancar()
+					}
+					continue
+				}
+				var mod ultraviolet.KeyMod
+				if shift {
+					mod |= ultraviolet.ModShift
+				}
+				if ctrl {
+					mod |= ultraviolet.ModCtrl
+				}
+				if alt {
+					mod |= ultraviolet.ModAlt
+				}
+				t.enviar(ultraviolet.KeyPressEvent{Code: code, Mod: mod})
+			}
+		}
+	}
+
+	// foco: solo la terminal elegida, y solo si la ventana tiene el foco
+	vent := rl.IsWindowFocused()
+	for i, id := range a.orden {
+		a.terms[id].Enfocar(vent && i == a.foco)
+	}
+
+	// ratón: si el programa pidió el mouse se lo mandamos (Shift lo saltea
+	// para seleccionar y copiar acá); si no, selección e historial propios.
+	mp := rl.GetMousePosition()
+	rueda := rl.GetMouseWheelMove()
+	for id, ar := range a.areaTerm {
+		if !rl.CheckCollisionPointRec(mp, ar) {
+			continue
+		}
+		tt := a.terms[id]
+		cw, ch := tt.cw, tt.ch
+		if cw == 0 {
+			continue
+		}
+		cx, cy := int((mp.X-ar.X)/cw), int((mp.Y-ar.Y)/ch)
+		alPrograma := tt.raton.Load() && !shift && tt.desplaz == 0
+		if rueda != 0 {
+			if alPrograma {
+				b := ultraviolet.MouseWheelUp
+				if rueda < 0 {
+					b = ultraviolet.MouseWheelDown
+				}
+				for k := 0; k < int(math.Ceil(math.Abs(float64(rueda)))); k++ {
+					tt.Raton(ultraviolet.MouseWheelEvent{X: cx, Y: cy, Button: b})
+				}
+			} else {
+				tt.Desplazar(int(rueda * 3))
+			}
+		}
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+			a.enfocar(id)
+			a.arrastre = &struct {
+				id     string
+				x0, y0 int
+				prog   bool
+			}{id, cx, cy, alPrograma}
+			if alPrograma {
+				tt.Raton(ultraviolet.MouseClickEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+			} else {
+				tt.sel = nil
+				tt.sucia.Store(true)
+			}
+		}
+	}
+	if a.arrastre != nil {
+		tt := a.terms[a.arrastre.id]
+		ar := a.areaTerm[a.arrastre.id]
+		suelto := rl.IsMouseButtonReleased(rl.MouseButtonLeft)
+		if tt.cw > 0 {
+			cx := clampI(int((mp.X-ar.X)/tt.cw), 0, tt.cols-1)
+			cy := clampI(int((mp.Y-ar.Y)/tt.ch), 0, tt.rows-1)
+			if a.arrastre.prog {
+				if d := rl.GetMouseDelta(); d.X != 0 || d.Y != 0 {
+					tt.Raton(ultraviolet.MouseMotionEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+				}
+				if suelto {
+					tt.Raton(ultraviolet.MouseReleaseEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+				}
+			} else {
+				if cx != a.arrastre.x0 || cy != a.arrastre.y0 || tt.sel != nil {
+					tt.sel = &seleccion{a.arrastre.x0, a.arrastre.y0, cx, cy}
+					tt.sucia.Store(true)
+				}
+				if suelto {
+					if s := tt.TextoSeleccion(); s != "" {
+						rl.SetClipboardText(s)
+					}
+				}
+			}
+		}
+		if suelto {
+			a.arrastre = nil
+		}
+	}
+
+	// escena: arrastrar gira, rueda acerca, clic elige
+	if rl.CheckCollisionPointRec(mp, a.areaEsc) {
+		if rueda != 0 {
+			a.esc.dist = float32(math.Max(6, math.Min(20, float64(a.esc.dist-rueda*0.8))))
+		}
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+			a.escDrag = &rl.Vector2{X: mp.X, Y: mp.Y}
+			a.escMovio = false
+		}
+	}
+	if a.escDrag != nil {
+		d := rl.GetMouseDelta()
+		if math.Abs(float64(mp.X-a.escDrag.X))+math.Abs(float64(mp.Y-a.escDrag.Y)) > 4 {
+			a.escMovio = true
+			a.esc.arrastre = true
+			a.esc.angulo += d.X * 0.006
+			a.esc.alto = float32(math.Max(1.5, math.Min(12, float64(a.esc.alto+d.Y*0.03))))
+		}
+		if rl.IsMouseButtonReleased(rl.MouseButtonLeft) {
+			if !a.escMovio {
+				lx, ly := mp.X-a.areaEsc.X, mp.Y-a.areaEsc.Y
+				for _, en := range a.esc.Ents {
+					dx, dy := lx-en.Pantalla.X, ly-en.Pantalla.Y
+					if dx*dx+dy*dy < (en.RadioPant*1.3)*(en.RadioPant*1.3) {
+						a.sel = en.M.ID
+						if _, ok := a.terms[en.M.ID]; ok {
+							a.enfocar(en.M.ID)
+						}
+					}
+				}
+			}
+			a.escDrag = nil
+			a.esc.arrastre = false
+		}
+	}
+}
+
+func clampI(x, a, b int) int {
+	if x < a {
+		return a
+	}
+	if x > b {
+		return b
+	}
+	return x
+}
+
+// vigilarOrquestador: si el orquestador sigue abierto en otra terminal, su
+// pestaña lo avisa; cuando se cierra, se retoma su sesión acá.
+func (a *App) vigilarOrquestador(dt float32) {
+	t, ok := a.terms["orquestador"]
+	if !ok || t.viva.Load() {
+		return
+	}
+	a.vig.mu.Lock()
+	est := ""
+	if m := a.vig.miembro("orquestador"); m != nil {
+		est = m.Estado
+	}
+	a.vig.mu.Unlock()
+	if est != "apagado" && est != "" {
+		a.orqFuera = 0
+		t.Aviso = "◢ EL ORQUESTADOR ESTÁ ABIERTO EN OTRA TERMINAL — CERRALA Y APARECE ACÁ"
+		return
+	}
+	a.orqFuera += dt
+	t.Aviso = "◢ TRAYENDO AL ORQUESTADOR…"
+	if a.orqFuera > 5 { // cerrado hace 5 s: se retoma su sesión
+		t.Aviso = ""
+		t.Arrancar()
+	}
+}
