@@ -1,1 +1,6 @@
 chimu
+# estado local de cada equipo
+.claude/cuadrilla.orquestador
+.claude/cuadrilla.orquestador.json
+.claude/cuadrilla.pids.json
+.claude/cuadrilla.sesiones.json
