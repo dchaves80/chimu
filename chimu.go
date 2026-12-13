@@ -201,7 +201,9 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
-		"**Reuniones de equipo:** `chimu reunion [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
+		"**Reuniones de equipo.** «Reunión», «meet», «junta», «sala», «planning»: es todo lo mismo. Cuando {persona} pida cualquiera de esas, "+
+		"corré `chimu meet` **enseguida**, sin preguntar el tema y **sin investigar cómo funciona Chimu** (ni `--help` ni el código): todo lo "+
+		"que necesitás está acá. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
 		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
 		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla cuando quiera. "+
 		"En la reunión sos **uno más en la mesa**, no un intermediario: hablás en tu turno como cualquiera; al final Chimu te pide las "+
@@ -597,7 +599,7 @@ func (a *App) ejecutar(o orden) string {
 			return "error: " + err.Error()
 		}
 		return fmt.Sprintf("«%s» left the team (its session is kept).", arg)
-	case "reunion":
+	case "reunion", "meet", "junta", "sala", "planning":
 		s, err := a.convocar(o.Quien, o.Args)
 		if err != nil {
 			return "error: " + err.Error()
@@ -681,7 +683,7 @@ func cliente(args []string) int {
 	return 0
 }
 
-var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "decir": true}
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true}
 
 // soloBanderas: decir sin texto (solo "--a id" o "-"): se lee de la entrada.
 func soloBanderas(args []string) bool {
