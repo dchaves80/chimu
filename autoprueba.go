@@ -74,10 +74,7 @@ func (a *App) autoprueba(d time.Duration, cuadros int) bool {
 // --foto-reunion <archivo.png>: convoca una reunión de equipo (como la
 // persona), contesta su turno sola y guarda una foto de la ventana de Chimu
 // (solo la app, no el escritorio) a los 13 s. Para probar con agentes falsos.
-var (
-	fotoPaso      int
-	fotoIntervino bool
-)
+var fotoPaso int
 
 func (a *App) fotoReunion(d time.Duration, dst string) bool {
 	switch {
@@ -95,10 +92,6 @@ func (a *App) fotoReunion(d time.Duration, dst string) bool {
 		}
 		a.enviarChat()
 		fotoPaso++
-	case !fotoIntervino && d > 5*time.Second && a.reu != nil && a.reu.actual != nil && a.reu.actual.quien != persona:
-		a.reu.entrada = "@artista ¿llegás con los modelos para el viernes?"
-		a.enviarChat()
-		fotoIntervino = true
 	case d > time.Duration(segFoto())*time.Second:
 		img := rl.LoadImageFromScreen()
 		rl.ExportImage(*img, dst)

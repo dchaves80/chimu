@@ -9,8 +9,8 @@ package main
 //
 // El orquestador es uno más en la mesa: no abre ni hace de intermediario;
 // solo escribe las conclusiones al final, porque después reparte los
-// pedidos. La persona tiene su propio chat, siempre abierto: lo que escribe
-// va directo al acta; en su turno, Enter además pasa la palabra.
+// pedidos. La persona tiene su propio chat: se habilita en su turno (Enter
+// habla, vacío pasa, @id pregunta) y está bloqueado mientras habla otro.
 //
 // Mientras dura, Chimu cambia a la pantalla de reunión: la sala (la mesa
 // holográfica, con lluvia de datos) a la izquierda y el acta en vivo, como
@@ -274,13 +274,6 @@ func (a *App) decir(quien string, args []string) (string, error) {
 	if para != "" && !contiene(r.part, para) {
 		return "", fmt.Errorf("«%s» is not in this meeting", para)
 	}
-	if quien == persona && r.actual.quien != persona { // la persona puede hablar cuando quiera
-		if texto == "" {
-			return "", fmt.Errorf("say something")
-		}
-		a.intervenir(texto, para)
-		return "Noted in the minutes.", nil
-	}
 	if r.actual.quien != quien {
 		return "", fmt.Errorf("it is not your turn: %s has the floor", a.nombreReu(r.actual.quien))
 	}
@@ -313,16 +306,6 @@ func (a *App) escribirActa(quien, etiqueta, texto, para string, nivel string) {
 	r.desp = 0
 	if en := a.esc.Entidad(quien); en != nil {
 		en.destello = 1
-	}
-}
-
-// intervenir: la persona habla fuera de su turno; va al acta y, si le
-// pregunta a alguien, ese contesta después del turno en curso.
-func (a *App) intervenir(texto, para string) {
-	r := a.reu
-	a.escribirActa(persona, "interviene", texto, para, "###")
-	if para != "" && para != persona {
-		r.cola = append([]*turno{{quien: para, tipo: "respuesta", deQuien: persona, pregunta: texto, prof: 1}}, r.cola...)
 	}
 }
 
@@ -518,16 +501,11 @@ func (a *App) enviarChat() {
 			}
 		}
 	}
-	miTurno := r.actual != nil && r.actual.quien == persona
-	if !miTurno && txt == "" {
+	if r.actual == nil || r.actual.quien != persona { // fuera de su turno el chat está bloqueado
 		return
 	}
 	r.entrada = ""
-	if miTurno {
-		a.anotar(r.actual, txt, para)
-	} else {
-		a.intervenir(txt, para)
-	}
+	a.anotar(r.actual, txt, para)
 }
 
 // teclearChat: lo que se escribe va al chat. Devuelve true si se quedó con
@@ -541,6 +519,12 @@ func (a *App) teclearChat() bool {
 	miTurno := r.actual != nil && r.actual.quien == persona
 	if !a.vistaReu && !miTurno {
 		return false
+	}
+	if !miTurno { // mientras habla otro, el chat está bloqueado: se descarta lo que se escribe
+		for rl.GetCharPressed() != 0 {
+		}
+		r.entrada = ""
+		return true
 	}
 	for {
 		c := rl.GetCharPressed()
@@ -876,14 +860,17 @@ func (a *App) panelActa(rr rl.Rectangle) {
 	rl.EndScissorMode()
 
 	// el chat de la persona
-	borde := rl.Color{0, 255, 102, 110}
-	fondo := rl.Color{0, 16, 8, 255}
+	borde := rl.Color{90, 90, 100, 90}
+	fondo := rl.Color{10, 10, 14, 255}
 	if miTurno {
 		borde = rl.Color{0, 255, 102, uint8(170 + 85*math.Sin(float64(a.t*4)))}
 		fondo = rl.Color{0, 34, 16, 255}
 	}
 	chaflan(in.X, ey, in.Width, altoEntrada, 8, fondo, borde)
-	ayuda := "WRITE ANYTIME: IT GOES STRAIGHT TO THE MINUTES · @ID ASKS SOMEONE · ENTER SENDS"
+	ayuda := "▣ LOCKED · WAIT FOR YOUR TURN"
+	if r.actual != nil && r.actual.quien != persona {
+		ayuda = "▣ LOCKED · " + mayus(a.nombreReu(r.actual.quien)) + " HAS THE FLOOR · YOU SPEAK WHEN IT'S YOUR TURN"
+	}
 	if miTurno {
 		ayuda = "YOUR TURN: ENTER SPEAKS (EMPTY = PASS) · @ID ASKS SOMEONE"
 	}
@@ -899,7 +886,7 @@ func (a *App) panelActa(rr rl.Rectangle) {
 	}
 	f.Texto(ayuda, in.X+14, ey+8, colAyuda)
 	cur := ""
-	if int(a.t*2)%2 == 0 && !r.fin {
+	if int(a.t*2)%2 == 0 && miTurno {
 		cur = "▌"
 	}
 	s := "❯ " + r.entrada + cur

@@ -207,7 +207,7 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"**Solo Chimu sabe si hay una reunión en curso** (`chimu estado`, o la consigna que te llega en tu turno): las actas de "+
 		"`reuniones/` son historia, aunque una haya quedado sin conclusiones. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
 		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
-		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla cuando quiera. "+
+		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla en su turno, como todos. "+
 		"En la reunión sos **uno más en la mesa**, no un intermediario: hablás en tu turno como cualquiera; al final Chimu te pide las "+
 		"conclusiones (lo que dijo el equipo), porque después repartís los pedidos. "+
 		"Convocá una cuando haya que decidir algo entre varios (cómo se trabaja, cómo se documenta, un diseño), no para tareas de uno solo. "+
