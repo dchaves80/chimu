@@ -618,6 +618,12 @@ func (a *App) ejecutar(o orden) string {
 		}
 		a.cortar()
 		return "Closing the meeting: the orchestrator writes the conclusions."
+	case "pasar":
+		s, err := a.decir(o.Quien, []string{"--pasa"})
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return s
 	case "decir":
 		s, err := a.decir(o.Quien, o.Args)
 		if err != nil {
@@ -698,7 +704,7 @@ func cliente(args []string) int {
 	return 0
 }
 
-var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "terminar": true}
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "pasar": true, "terminar": true}
 
 // soloBanderas: decir sin texto (solo "--a id" o "-"): se lee de la entrada.
 func soloBanderas(args []string) bool {

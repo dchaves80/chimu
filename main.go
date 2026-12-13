@@ -90,7 +90,7 @@ func main() {
 		fmt.Println("       chimu <project> [--nuevo]   opens a project directly")
 		fmt.Println("       chimu proyectos | estado | abrir <path> | casa | sumar <role> | sacar <role>")
 		fmt.Println("       chimu meet [\"topic\"] [--con id,id] [--rondas N]   team meeting, right away (same as: reunion, junta, sala, planning)")
-		fmt.Println("       chimu decir \"…\" [--a id]                          speak in the meeting when you have the floor")
+		fmt.Println("       chimu decir \"…\" [--a id]  |  chimu pasar          speak, or pass, in the meeting when you have the floor")
 		return
 	}
 	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>

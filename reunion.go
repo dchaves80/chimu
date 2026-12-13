@@ -275,8 +275,12 @@ func (a *App) decir(quien string, args []string) (string, error) {
 		quien = persona
 	}
 	var txt []string
-	para := ""
+	para, pasa := "", false
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--pasa" {
+			pasa = true
+			continue
+		}
 		if args[i] == "--a" && i+1 < len(args) {
 			para = strings.TrimPrefix(args[i+1], "@")
 			i++
@@ -293,6 +297,10 @@ func (a *App) decir(quien string, args []string) (string, error) {
 	}
 	if r.actual.quien != quien || r.jev != nil {
 		return "", fmt.Errorf("it is not your turn: %s has the floor", a.nombreReu(r.actual.quien))
+	}
+	if pasa {
+		a.anotar(r.actual, "", "")
+		return "Passed. Your turn is over: wait, do nothing else.", nil
 	}
 	if texto == "" && quien != persona {
 		return "", fmt.Errorf("say something: chimu decir \"…\" [--a id]")
@@ -349,7 +357,11 @@ func (a *App) anotar(t *turno, texto, para string) {
 	r.actual = nil
 	if para != "" && para != t.quien && t.prof < maxRepreg && t.tipo != "cerrar" {
 		resp := &turno{quien: para, tipo: "respuesta", deQuien: t.quien, pregunta: texto, prof: t.prof + 1, ronda: t.ronda}
-		r.cola = append([]*turno{resp}, r.cola...)
+		frente := []*turno{resp}
+		if t.quien == persona { // conversación con uno: contesta y la palabra vuelve a la persona
+			frente = append(frente, &turno{quien: persona, tipo: "ronda", ronda: t.ronda})
+		}
+		r.cola = append(frente, r.cola...)
 		if de, dst := a.esc.Entidad(t.quien), a.esc.Entidad(para); de != nil && dst != nil {
 			a.esc.rayos = append(a.esc.rayos, Rayo{de: de, a: dst, color: colorDe(de.M.Color, 255)})
 		}
@@ -412,6 +424,7 @@ func (a *App) consigna(t *turno) string {
 	}
 	como := "Respondé con `chimu decir \"…\"` (con Bash; para varias líneas: `chimu decir <<'EOF'` … `EOF`). Hablá breve, como en una reunión, en {idioma}. " +
 		"Si querés preguntarle algo a alguien, agregá `--a <id>` (" + strings.Join(ids, ", ") + ") y te contesta enseguida. " +
+		"Si no tenés nada que sumar, pasá con `chimu pasar`, sin explicar por qué. " +
 		"En este turno no hagas otra cosa: ni código ni archivos ni mensajes; lo que haya que hacer sale en las conclusiones."
 	cab := "[Reunión de equipo] "
 	if !r.abierta {
@@ -437,8 +450,8 @@ func (a *App) consigna(t *turno) string {
 		if r.rondas > 0 {
 			ronda = fmt.Sprintf("Ronda %d de %d", t.ronda, r.rondas)
 		}
-		s = cab + fmt.Sprintf("%s: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. Sos uno más en la mesa. **Contestá solo lo que te preguntaron a vos**: si una pregunta del acta fue para otro, "+
-			"no la contestes ni hables por él (ya le tocó o le va a tocar). No te despidas ni cierres: la reunión sigue hasta que {persona} la cierre. ", ronda, rel) + como
+		s = cab + fmt.Sprintf("%s: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. Sos uno más en la mesa. Si una pregunta del acta fue para otro, no la contestes ni hables por él. "+
+			"Si no tenés nada relevante que sumar, pasá (`chimu pasar`) en vez de decir que pasás. No te despidas ni cierres: la reunión sigue hasta que {persona} la cierre. ", ronda, rel) + como
 	}
 	return personalizar(s)
 }
@@ -804,6 +817,7 @@ func (a *App) panelActa(rr rl.Rectangle) {
 		lineas           []string
 		ancho, alto      float32
 		derecha, cierre  bool
+		pasa             bool
 	}
 	anchoMax := in.Width * 0.84
 	var bloques []bloque
@@ -832,6 +846,9 @@ func (a *App) panelActa(rr rl.Rectangle) {
 		b.lineas = acomodar(f, texto, ancho-28)
 		b.ancho = ancho
 		b.alto = lh*float32(len(b.lineas)+1) + 18
+		if d.texto == "_(pasa)_" { // un pase: una línea chica, sin globo
+			b.pasa, b.alto = true, lh+2
+		}
 		bloques = append(bloques, b)
 		alto += b.alto + 10
 	}
@@ -878,6 +895,18 @@ func (a *App) panelActa(rr rl.Rectangle) {
 		x := in.X + 4
 		if b.derecha {
 			x = in.X + in.Width - b.ancho - 4
+		}
+		if b.pasa {
+			if y+b.alto > top && y < bottom {
+				s := "◦ " + mayus(a.nombreReu(b.quien)) + " PASSES"
+				if b.derecha {
+					f.Texto(s, in.X+in.Width-f.Medir(s)-12, y, tenue)
+				} else {
+					f.Texto(s, x+14, y, tenue)
+				}
+			}
+			y += b.alto + 4
+			continue
 		}
 		if y+b.alto > top && y < bottom {
 			fondo := rl.Color{col.R / 9, col.G / 9, col.B / 9, 255}
