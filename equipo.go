@@ -22,7 +22,16 @@ import (
 	"github.com/google/uuid"
 )
 
-var claudeBin = os.ExpandEnv("$HOME/.local/share/mise/command-wrappers/bin/claude")
+// claudeBin: CHIMU_CLAUDE, o el claude del PATH.
+var claudeBin = func() string {
+	if c := os.Getenv("CHIMU_CLAUDE"); c != "" {
+		return c
+	}
+	if c, err := exec.LookPath("claude"); err == nil {
+		return c
+	}
+	return "claude"
+}()
 
 type Rol struct {
 	ID       string   `json:"id"`
@@ -98,7 +107,7 @@ func carpetaProyecto(arg string) (string, error) {
 		p = filepath.Join(os.Getenv("HOME"), p[2:])
 	}
 	if st, err := os.Stat(p); err != nil || !st.IsDir() {
-		p = filepath.Join(os.Getenv("HOME"), "Work", arg)
+		p = filepath.Join(dirBase(), arg)
 	}
 	if st, err := os.Stat(p); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("project «%s» not found", arg)

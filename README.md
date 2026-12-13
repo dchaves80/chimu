@@ -4,6 +4,8 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 *Chimu* (チーム) es "equipo" en japonés. Cada agente es una **entidad de energía** en 3D que late, se mueve y reacciona a lo que hace, y tiene su **consola real** adentro de la app: hablás con ellos ahí mismo, sin tmux ni ventanas sueltas.
 
+**Reuniones de equipo.** El orquestador convoca con `chimu reunion "tema" [--con id,id] [--rondas N]` (por defecto, todos y 2 rondas). Chimu reparte la palabra por rondas: a cada agente le escribe en su consola que le toca, el agente lee el acta (así escucha a los anteriores) y habla con `chimu decir "…"`; con `--a <id>` le pregunta algo a otro, que contesta enseguida. Vos tenés tu turno en el panel MEETING (Enter vacío pasa, `@id` pregunta) y **■ END** salta al cierre. El orquestador abre y cierra con las conclusiones. En la escena, los que participan se sientan en ronda alrededor de una mesa de luz y el que habla le tira un rayo. El acta queda en `reuniones/` al lado de la bitácora.
+
 La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
 
 ## Qué hace hoy

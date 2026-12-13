@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -67,6 +68,9 @@ func dirConfigChimu() string {
 }
 
 func rutaSocket() string {
+	if s := os.Getenv("CHIMU_SOCK"); s != "" {
+		return s
+	}
 	d := os.Getenv("XDG_RUNTIME_DIR")
 	if d == "" {
 		d = os.TempDir()
@@ -197,6 +201,9 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
+		"**Reuniones de equipo:** `chimu reunion \"tema\" [--con id,id] [--rondas N]` (por defecto todos y 2 rondas). Chimu le da la palabra a cada "+
+		"uno por turno, incluida {persona}, y todo queda en un acta; vos la abrís y la cerrás con las conclusiones (Chimu te avisa cuándo). "+
+		"Convocá una cuando haya que decidir algo entre varios (cómo se trabaja, cómo se documenta, un diseño), no para tareas de uno solo.\n\n"+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
 		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
 		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))
@@ -232,6 +239,7 @@ func reciente(cwd, sid string) bool {
 
 // cerrarEquipo apaga las consolas (las sesiones quedan guardadas) y el vigía.
 func (a *App) cerrarEquipo() {
+	a.reu = nil
 	if a.vig != nil {
 		a.vig.fin.Store(true)
 	}
@@ -282,6 +290,7 @@ func (a *App) cargarCasa() {
 	confiarCarpeta(base)
 	a.orq = Orq{Nombre: "chimu-manager", Sesion: sid, Cwd: base, Propio: true}
 	a.terms["orquestador"] = NuevaTerminal(comandoCasa(base, sid, retomar), base)
+	a.terms["orquestador"].Rol = "orquestador"
 	a.orden = []string{"orquestador"}
 	a.vig = NuevoVigia(base, conf, "chimu-manager")
 	a.vig.Miembros[0].Nombre = "Manager"
@@ -336,6 +345,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 			argv = comandoOrquestador(o)
 		}
 		a.terms["orquestador"] = NuevaTerminal(argv, o.Cwd)
+		a.terms["orquestador"].Rol = "orquestador"
 		a.orden = append(a.orden, "orquestador")
 	}
 	a.orq = o
@@ -345,6 +355,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 	for _, r := range conf.Roles {
 		sid, ret := prepararSesion(proy, ses, r, nuevo)
 		a.terms[r.ID] = NuevaTerminal(comandoRol(proy, conf, r, o.Nombre, sid, ret), proy)
+		a.terms[r.ID].Rol = r.ID
 		a.orden = append(a.orden, r.ID)
 	}
 	guardarJSON(conf.Estado("sesiones.json"), ses)
@@ -399,6 +410,7 @@ func (a *App) sumarRol(id string) error {
 	guardarJSON(conf.Estado("sesiones.json"), ses)
 	a.conf.Roles = conf.Roles
 	t := NuevaTerminal(comandoRol(a.proy, conf, *r, a.orq.Nombre, sid, ret), a.proy)
+	t.Rol = id
 	a.terms[id] = t
 	a.orden = append(a.orden, id)
 	m := &Miembro{ID: r.ID, Nombre: r.Nombre, ModeloTx: r.ModeloTx, Color: colorRol(r.Color), Sesion: conf.ID + "-" + r.ID}
@@ -469,9 +481,10 @@ func (a *App) sacarRol(id string) error {
 // ---------- órdenes desde la consola (chimu abrir, …) ----------
 
 type orden struct {
-	Cmd  string   `json:"cmd"`
-	Args []string `json:"args"`
-	resp chan string
+	Cmd   string   `json:"cmd"`
+	Args  []string `json:"args"`
+	Quien string   `json:"quien,omitempty"` // CHIMU_ROL de la consola que dio la orden
+	resp  chan string
 }
 
 // escuchar atiende el socket de control; cada orden se resuelve en el hilo
@@ -578,6 +591,18 @@ func (a *App) ejecutar(o orden) string {
 			return "error: " + err.Error()
 		}
 		return fmt.Sprintf("«%s» left the team (its session is kept).", arg)
+	case "reunion":
+		s, err := a.convocar(o.Args)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return s
+	case "decir":
+		s, err := a.decir(o.Quien, o.Args)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return s
 	case "estado":
 		var b strings.Builder
 		if a.casa {
@@ -594,6 +619,13 @@ func (a *App) ejecutar(o orden) string {
 			fmt.Fprintf(&b, "  %-12s %-11s %s\n", m.ID, est, m.ModeloTx)
 		}
 		a.vig.mu.Unlock()
+		if r := a.reu; r != nil && !r.fin {
+			turno := "…"
+			if r.actual != nil {
+				turno = r.actual.quien
+			}
+			fmt.Fprintf(&b, "meeting «%s»: floor: %s\n", r.tema, turno)
+		}
 		return b.String()
 	}
 	return "error: unknown command «" + o.Cmd + "»"
@@ -626,7 +658,14 @@ func cliente(args []string) int {
 		return 1
 	}
 	defer c.Close()
-	json.NewEncoder(c).Encode(orden{Cmd: args[0], Args: args[1:]})
+	o := orden{Cmd: args[0], Args: args[1:], Quien: os.Getenv("CHIMU_ROL")}
+	if o.Cmd == "decir" && soloBanderas(o.Args) { // el texto viene por la entrada estándar
+		if st, _ := os.Stdin.Stat(); st.Mode()&os.ModeCharDevice == 0 {
+			b, _ := io.ReadAll(os.Stdin)
+			o.Args = append([]string{strings.TrimSpace(string(b))}, o.Args...)
+		}
+	}
+	json.NewEncoder(c).Encode(o)
 	c.(*net.UnixConn).CloseWrite()
 	b, _ := bufio.NewReader(c).ReadString(0)
 	fmt.Println(strings.TrimRight(b, "\n"))
@@ -636,7 +675,21 @@ func cliente(args []string) int {
 	return 0
 }
 
-var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true}
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "decir": true}
+
+// soloBanderas: decir sin texto (solo "--a id" o "-"): se lee de la entrada.
+func soloBanderas(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--a" {
+			i++
+			continue
+		}
+		if args[i] != "-" {
+			return false
+		}
+	}
+	return true
+}
 
 // ---------- la casa en pantalla ----------
 

@@ -45,6 +45,7 @@ type Terminal struct {
 	raton     atomic.Bool // el programa pidió el mouse (DECSET 1000/1002/1003)
 	enfocada  bool
 	Aviso     string // si no está viva: qué mostrar en vez de "proceso detenido"
+	Rol       string // id en el equipo: va en CHIMU_ROL para que `chimu decir` sepa quién habla
 }
 
 var modosRaton = [][]byte{[]byte("\x1b[?1000"), []byte("\x1b[?1002"), []byte("\x1b[?1003")}
@@ -81,7 +82,7 @@ func (t *Terminal) Arrancar() error {
 	t.mu.Unlock()
 	cmd := exec.Command(t.argv[0], t.argv[1:]...)
 	cmd.Dir = t.dir
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=chimu")
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=chimu", "CHIMU_ROL="+t.Rol)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(t.rows), Cols: uint16(t.cols)})
 	if err != nil {
 		t.salio = err.Error()

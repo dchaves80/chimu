@@ -57,6 +57,7 @@ type App struct {
 	cambio     *cambioPendiente
 	ordenes    chan orden
 	socket     net.Listener
+	reu        *Reunion
 	aviso      string
 	avisoHasta float32
 }
@@ -186,6 +187,7 @@ func (a *App) cuadro() {
 	dt := rl.GetFrameTime()
 	a.t += dt
 	a.atenderOrdenes()
+	a.pasoReunion()
 	for _, f := range []*Fuente{a.fT, a.fTb, a.fTm, a.fTmb, a.fUI, a.fUIc, a.fTit} {
 		f.Actualizar()
 	}
@@ -248,6 +250,8 @@ func (a *App) cuadro() {
 
 	if a.casa {
 		a.panelProyectos(areaResto)
+	} else if a.reu != nil {
+		a.panelReunion(areaResto)
 	} else {
 		a.senales(areaSen, evs)
 		a.pedidos(areaPed, peds)
@@ -588,6 +592,9 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 		if rl.IsKeyPressed(rl.KeyG) {
 			a.mosaico = !a.mosaico
 		}
+	}
+	if a.reunionTeclado() { // turno de la persona en la reunión: el teclado va al panel
+		return
 	}
 	// el texto (se descarta si hay Alt o Ctrl: son atajos)
 	for {

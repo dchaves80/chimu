@@ -124,6 +124,9 @@ type Escena struct {
 	arrastre                     bool
 	t                            float32
 	bloom                        *Bloom
+	mesa                         map[string]bool // en reunión: quiénes se sientan a la mesa
+	habla                        string          // quién tiene la palabra
+	mesaOn                       float32         // 0..1, la mesa aparece y se apaga
 	nacen                        []nacimiento
 }
 
@@ -162,6 +165,25 @@ func nuevaEntidad(m *Miembro, forma int) *Entidad {
 
 // acomodar: el orquestador al centro y los roles en círculo.
 func (e *Escena) acomodar() {
+	if len(e.mesa) > 0 { // reunión: los que participan, en ronda alrededor de la mesa; el resto, afuera
+		var den, fuera []*Entidad
+		for _, en := range e.Ents {
+			if e.mesa[en.M.ID] {
+				den = append(den, en)
+			} else {
+				fuera = append(fuera, en)
+			}
+		}
+		for i, en := range den {
+			a := float64(i)/float64(len(den))*2*math.Pi + math.Pi/2
+			en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 2.9, Y: 1.35, Z: float32(math.Sin(a)) * 2.9}
+		}
+		for i, en := range fuera {
+			a := float64(i)/float64(max(1, len(fuera)))*2*math.Pi + math.Pi/2 + 0.4
+			en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 6.6, Y: 1.1, Z: float32(math.Sin(a)) * 6.6}
+		}
+		return
+	}
 	n := len(e.Ents) - 1
 	for i, en := range e.Ents {
 		if i == 0 {
@@ -173,10 +195,23 @@ func (e *Escena) acomodar() {
 	}
 }
 
+// Mesa: arranca (ids) o termina (nil) una reunión; las entidades se mueven.
+func (e *Escena) Mesa(ids []string) {
+	e.mesa = nil
+	if len(ids) > 0 {
+		e.mesa = map[string]bool{}
+		for _, id := range ids {
+			e.mesa[id] = true
+		}
+	}
+	e.habla = ""
+	e.acomodar()
+}
+
 // Rearmar cambia de equipo sin recargar shaders. Con encender, los roles
 // nacen uno por uno: el orquestador les manda una chispa.
 func (e *Escena) Rearmar(ms []*Miembro, encender bool) {
-	e.Ents, e.rayos, e.nacen = nil, nil, nil
+	e.Ents, e.rayos, e.nacen, e.mesa, e.habla = nil, nil, nil, nil, ""
 	for i, m := range ms {
 		e.Ents = append(e.Ents, nuevaEntidad(m, i))
 	}
@@ -281,6 +316,11 @@ func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 	if !e.arrastre {
 		e.angulo += dt * 0.06
 	}
+	if e.mesa != nil {
+		e.mesaOn = clamp01(e.mesaOn + dt*0.8)
+	} else {
+		e.mesaOn = clamp01(e.mesaOn - dt*0.8)
+	}
 	// nacimientos: la chispa sale del orquestador
 	if len(e.Ents) > 0 {
 		var quedan []nacimiento
@@ -304,6 +344,13 @@ func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 			obj, ag = 0.55, 0.12
 		case "busy":
 			obj, ag = 1.0, 0.65
+		}
+		if e.mesa != nil && !e.mesa[en.M.ID] { // fuera de la reunión: más tenue
+			obj, ag = obj*0.35, ag*0.5
+		}
+		if e.habla == en.M.ID { // tiene la palabra
+			obj = math32Max(obj, 0.9)
+			en.destello = math32Max(en.destello, 0.35+0.15*float32(math.Sin(float64(e.t*4))))
 		}
 		if h, ok := habla[en.M.ID]; ok {
 			en.habla = math32Max(en.habla*0.9, h)
@@ -385,8 +432,11 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	// anillo exterior y conexiones al centro
 	anillo(rl.Vector3{}, 4.6, rl.MatrixIdentity(), 128, rl.Color{0, 240, 255, 40}, 0, 0)
 	anillo(rl.Vector3{}, 6.2, rl.MatrixRotateY(t*0.05), 96, rl.Color{255, 0, 64, 50}, 6, 0.6)
+	if e.mesaOn > 0 {
+		e.dibujarMesa(t)
+	}
 	for _, en := range e.Ents[min(1, len(e.Ents)):] {
-		if en.oculta {
+		if en.oculta || e.mesaOn > 0.3 {
 			continue
 		}
 		c0 := e.Ents[0].centro(t)
@@ -658,6 +708,42 @@ func puntoArco(a, b rl.Vector3, f float32) rl.Vector3 {
 	d := rl.Vector3Distance(a, b)
 	q.Y += float32(math.Sin(float64(f*math.Pi))) * (0.8 + d*0.28)
 	return q
+}
+
+// dibujarMesa: una mesa de luz en el centro y el rayo de quien habla.
+func (e *Escena) dibujarMesa(t float32) {
+	k := e.mesaOn
+	ambar := func(a float32) rl.Color { return rl.Color{255, 196, 0, uint8(clamp01(a) * 255)} }
+	y := float32(0.85)
+	for i := 0; i < 4; i++ {
+		r := 1.25 - float32(i)*0.28
+		anillo(rl.Vector3{Y: y}, r, rl.MatrixRotateY(t*0.25*float32(1-2*(i%2))), 72, ambar(k*(0.55-float32(i)*0.1)), 6-i, 0.7)
+	}
+	anillo(rl.Vector3{Y: 0.03}, 2.9, rl.MatrixIdentity(), 128, ambar(k*0.25), 0, 0)
+	// patas de luz y un haz que sube del centro
+	for i := 0; i < 6; i++ {
+		a := float64(i)/6*2*math.Pi + float64(t*0.1)
+		x, z := float32(math.Cos(a))*1.25, float32(math.Sin(a))*1.25
+		rl.DrawLine3D(rl.Vector3{X: x, Y: 0.02, Z: z}, rl.Vector3{X: x, Y: y, Z: z}, ambar(k*0.25))
+	}
+	rl.DrawLine3D(rl.Vector3{Y: y}, rl.Vector3{Y: y + 1.4 + 0.2*float32(math.Sin(float64(t*2)))}, ambar(k*0.35))
+	// quien habla le tira un rayo a la mesa
+	if en := e.Entidad(e.habla); en != nil && !en.oculta {
+		a, b := en.centro(t), rl.Vector3{Y: y + 0.1}
+		n := 18
+		prev := a
+		for i := 1; i <= n; i++ {
+			f := float32(i) / float32(n)
+			q := rl.Vector3Lerp(a, b, f)
+			if i < n {
+				j := float32(0.07) * float32(math.Sin(float64(f*math.Pi)))
+				q = rl.Vector3Add(q, rl.Vector3{X: (rand.Float32() - 0.5) * j * 2, Y: (rand.Float32() - 0.5) * j * 2, Z: (rand.Float32() - 0.5) * j * 2})
+			}
+			c := colorDe(en.M.Color, uint8(k*(150+80*rand.Float32())))
+			rl.DrawLine3D(prev, q, c)
+			prev = q
+		}
+	}
 }
 
 func (e *Escena) dibujarRayo(ry Rayo) {
