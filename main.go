@@ -160,6 +160,7 @@ func main() {
 			break
 		}
 	}
+	a.interrumpirReunion("se cerró Chimu")
 	if a.socket != nil {
 		a.socket.Close()
 		os.Remove(rutaSocket())

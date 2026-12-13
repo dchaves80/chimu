@@ -940,3 +940,17 @@ func (a *App) botonReunion(x, y float32) float32 {
 	}
 	return w
 }
+
+// interrumpirReunion: Chimu se cierra o cambia de equipo en medio de una
+// reunión. El acta lo dice, para que nadie la lea después como si siguiera.
+func (a *App) interrumpirReunion(por string) {
+	r := a.reu
+	a.reu, a.vistaReu = nil, false
+	if r == nil || r.fin {
+		return
+	}
+	if f, err := os.OpenFile(r.acta, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintf(f, "---\n\n**Reunión interrumpida (%s, %s): no terminó y no hay conclusiones. No sigue en curso.**\n", por, time.Now().Format("15:04"))
+		f.Close()
+	}
+}

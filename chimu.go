@@ -203,7 +203,9 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"y las sesiones quedan guardadas).\n\n"+
 		"**Reuniones de equipo.** «Reunión», «meet», «junta», «sala», «planning»: es todo lo mismo. Cuando {persona} pida cualquiera de esas, "+
 		"corré `chimu meet` **enseguida**, sin preguntar el tema y **sin investigar cómo funciona Chimu** (ni `--help` ni el código): todo lo "+
-		"que necesitás está acá. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
+		"que necesitás está acá. No revises antes si hay una en curso: corré `chimu meet` y, si ya hay una, el comando te lo dice. "+
+		"**Solo Chimu sabe si hay una reunión en curso** (`chimu estado`, o la consigna que te llega en tu turno): las actas de "+
+		"`reuniones/` son historia, aunque una haya quedado sin conclusiones. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
 		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
 		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla cuando quiera. "+
 		"En la reunión sos **uno más en la mesa**, no un intermediario: hablás en tu turno como cualquiera; al final Chimu te pide las "+
@@ -247,7 +249,7 @@ func reciente(cwd, sid string) bool {
 
 // cerrarEquipo apaga las consolas (las sesiones quedan guardadas) y el vigía.
 func (a *App) cerrarEquipo() {
-	a.reu = nil
+	a.interrumpirReunion("se cerró el equipo")
 	if a.vig != nil {
 		a.vig.fin.Store(true)
 	}
@@ -633,6 +635,8 @@ func (a *App) ejecutar(o orden) string {
 				turno = r.actual.quien
 			}
 			fmt.Fprintf(&b, "meeting «%s»: floor: %s\n", r.tema, turno)
+		} else if !a.casa {
+			b.WriteString("no meeting in progress (old minutes are history; `chimu meet` starts one)\n")
 		}
 		return b.String()
 	}
