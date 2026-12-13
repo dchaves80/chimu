@@ -6,6 +6,8 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 **Reuniones de equipo.** Las convocás con el botón **◉ TEAM MEETING** (o un agente con `chimu reunion ["tema"] [--con id,id] [--rondas N]`; sin tema es una reunión abierta, donde los temas se plantean adentro). Chimu cambia a la **pantalla de reunión**: a la izquierda la sala (una mesa holográfica verde, estilo matrix, con todos sentados alrededor, tu silueta incluida, y lluvia de datos), a la derecha el **acta en vivo como chat**, y arriba la agenda de turnos. Quien convoca habla primero; después Chimu le da la palabra a cada uno por turno: a cada agente le escribe en su consola que le toca, el agente lee el acta y habla con `chimu decir "…"` (con `--a <id>` le pregunta algo a otro, que contesta enseguida). **Vos tenés tu propio chat**: se habilita en tu turno (Enter habla, vacío pasa, `@id` le pregunta a alguien) y queda bloqueado mientras habla otro. La reunión sigue ronda tras ronda **hasta que vos la cerrás con ■ END**; nombrar a alguien con una pregunta («Orquestador, ¿…?») le da la palabra. **A quién le hablás lo decide JEV** (un clasificador rápido de TypeSafe, ~0,2 s por mensaje), si ponés su clave en `~/.config/chimu/jev.key`: entiende el puesto, un apodo o un error de tipeo («programdor», «el que dibuja»), y solo ese te contesta; después la palabra vuelve a vos. JEV también decide a quiénes más les sirve ese intercambio, y a esos Chimu se lo pasa para que estén al tanto, sin que contesten. Si le hablás a todo el equipo, se sigue por turno. Sin clave, se detecta por nombre. El orquestador es uno más en la mesa; al cerrar escribe las conclusiones: **decidido es solo lo que vos aprobaste**, lo demás queda como propuesta, y no reparte pedidos hasta que le digas cuáles se hacen. **▤ CONSOLES** (Alt+M) vuelve a las consolas un rato. El acta queda en `reuniones/` al lado de la bitácora.
 
+**La bandeja (◆ INBOX).** Todo lo que tenés que elegir, contestar o verificar llega a la bandeja, nunca a una página web. Un agente la usa con `chimu elegir opciones.json` (opciones con imágenes y sonidos: el manifiesto de grupos y opciones que ya usaba Veta), `chimu preguntar "…" [--opciones "A|B|C"]` o `chimu verificar "…" [archivos…]`. La orden **queda esperando** (el agente la corre en segundo plano) hasta que respondés. El botón **◆ INBOX · N** de la barra (o Alt+I) abre la pantalla: a la izquierda lo pendiente, a la derecha cada definición con sus tarjetas. Las imágenes se ven nítidas, a escala entera; un clic abre el visor (← →, Enter elige, R tamaño real con la rueda para recorrer, Esc cierra). Los sonidos suenan con un clic, y los bucles en bucle. Cada pregunta tiene «ninguna, otra vuelta» y una nota. **GO** se enciende cuando todo tiene respuesta. La respuesta le vuelve al agente que espera y queda en `<proyecto>/<rol>/elecciones/def<N>.json` (N corre por proyecto). Si el agente ya no espera, Chimu se la escribe en su consola. Lo pendiente sobrevive a cerrar Chimu: `chimu esperar <N>` vuelve a esperar y `chimu bandeja` lista lo que hay. El formato completo: `chimu elegir --help`.
+
 La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
 
 ## Qué hace hoy
@@ -31,6 +33,9 @@ La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
     chimu casa             # volver a la casa (las sesiones quedan guardadas)
     chimu sumar <rol>      # encender en vivo un rol ya agregado a .claude/chimu.json
     chimu sacar <rol>      # apagarlo y quitarlo del equipo
+    chimu elegir <opciones.json> | preguntar "…" | verificar "…"   # a la bandeja; espera la respuesta
+    chimu esperar <N>      # volver a esperar la def N
+    chimu bandeja          # lo que espera a la persona
 
 **Confianza en las carpetas.** Elegir un proyecto en Chimu cuenta como el «sí, confío» que Claude Code pide la primera vez que abre una carpeta: antes de lanzar a los agentes, Chimu marca la carpeta como de confianza en `~/.claude.json` (solo agrega esa marca; el resto del archivo queda igual). Así no pregunta cada agente.
 
@@ -40,9 +45,9 @@ La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
 
 El equipo se define en `.claude/chimu.json` (también se lee el `.claude/cuadrilla.json` de antes). `demo/` es un equipo de prueba con bash, htop y un Claude Haiku.
 
-Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
+Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+I bandeja · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
 
-Diagnóstico: `--autoprueba` (≈6 s; con `CUADRILLA_MUESTRA=x.png` guarda un recorte de la primera consola) y `--sonda <dir> <texto> <programa…>` (corre un programa sin ventana y vuelca lo que dibuja y lo que manda).
+Diagnóstico: `chimu diag foto X.png | bandeja | sel N | marcar CLAVE L | nota CLAVE … | visor G I | tocar X.ogg | go` (manejar la interfaz y sacarle fotos sin mouse; ver `autoprueba.go`), `--autoprueba` (≈6 s; con `CUADRILLA_MUESTRA=x.png` guarda un recorte de la primera consola) y `--sonda <dir> <texto> <programa…>` (corre un programa sin ventana y vuelca lo que dibuja y lo que manda).
 
 ## Hacia dónde va
 1. Abrís `chimu` y aparece **solo el orquestador**, latiendo en el centro, con el **listado de proyectos**.

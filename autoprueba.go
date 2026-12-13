@@ -108,3 +108,97 @@ func segFoto() int {
 	}
 	return 13
 }
+
+// finCuadro: cierra el cuadro; si se pidió una foto (`chimu diag foto`), la guarda.
+func (a *App) finCuadro() {
+	if a.fotoPend != "" {
+		rl.DrawRenderBatchActive() // lo último del cuadro todavía no se dibujó
+		img := rl.LoadImageFromScreen()
+		rl.ExportImage(*img, a.fotoPend)
+		rl.UnloadImage(img)
+		a.fotoPend = ""
+	}
+	rl.EndDrawing()
+}
+
+// diag: órdenes de diagnóstico, para probar la interfaz sin mouse.
+//
+//	chimu diag foto X.png         guarda el próximo cuadro
+//	chimu diag bandeja            abre o cierra la bandeja
+//	chimu diag sel N              elige la definición N de la lista (desde 0)
+//	chimu diag marcar CLAVE L     marca la opción L del grupo CLAVE
+//	chimu diag nota CLAVE TEXTO   escribe la nota de un grupo
+//	chimu diag visor G I          abre el visor en la imagen I del grupo G
+//	chimu diag tocar X.ogg        prueba el audio (con volumen 0)
+//	chimu diag scroll PX          baja el detalle
+//	chimu diag go                 aprieta GO
+func (a *App) diag(args []string) string {
+	if len(args) == 0 {
+		return "error: diag what?"
+	}
+	d := a.defSel()
+	switch args[0] {
+	case "foto":
+		if len(args) < 2 {
+			return "error: diag foto X.png"
+		}
+		a.fotoPend = args[1]
+		return "ok"
+	case "bandeja":
+		a.alternarBandeja()
+		return fmt.Sprintf("inbox view: %v", a.vistaBan)
+	case "sel":
+		if len(args) > 1 {
+			a.banSel, _ = strconv.Atoi(args[1])
+			a.banDesp, a.visor = 0, nil
+		}
+		return "ok"
+	case "tocar": // prueba el audio sin que suene: volumen 0
+		if len(args) < 2 {
+			return "error: diag tocar X.ogg"
+		}
+		a.tocar(args[1], false)
+		rl.SetMasterVolume(0)
+		if a.sonando == "" {
+			return "error: did not play"
+		}
+		a.pasoSonido()
+		return fmt.Sprintf("playing: %v", rl.IsMusicStreamPlaying(a.musica))
+	case "scroll":
+		if len(args) > 1 {
+			v, _ := strconv.Atoi(args[1])
+			a.banDesp = float32(v)
+		}
+		return "ok"
+	}
+	if d == nil {
+		return "error: the inbox is empty"
+	}
+	switch args[0] {
+	case "marcar":
+		if len(args) < 3 {
+			return "error: diag marcar CLAVE L"
+		}
+		d.marcas[args[1]] = strings.ToLower(args[2])
+	case "nota":
+		if len(args) < 3 {
+			return "error: diag nota CLAVE TEXTO"
+		}
+		d.notas[args[1]] = strings.Join(args[2:], " ")
+	case "visor":
+		g, i := 0, 0
+		if len(args) > 2 {
+			g, _ = strconv.Atoi(args[1])
+			i, _ = strconv.Atoi(args[2])
+		}
+		a.abrirVisor(d, g, i)
+	case "go":
+		if !d.completa() {
+			return "error: not complete"
+		}
+		a.resolver(d)
+	default:
+		return "error: unknown diag"
+	}
+	return "ok"
+}

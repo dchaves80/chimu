@@ -63,6 +63,22 @@ type App struct {
 	gotasEntrada []gota
 	aviso        string
 	avisoHasta   float32
+	// la bandeja: lo que la persona tiene que verificar
+	ban        []*Definicion
+	vistaBan   bool
+	banSel     int
+	banDesp    float32
+	banNota    string // clave del grupo cuya nota se está escribiendo
+	visor      *visor
+	espera     map[int][]chan string // def → órdenes que esperan la respuesta
+	perdidas   chan int              // respuestas que no llegaron (la orden se cortó)
+	resueltas  map[int]resuelta
+	texs       map[string]textura
+	musica     rl.Music
+	sonando    string
+	recorte    rl.Rectangle // área visible para los clics de este panel
+	clicTomado bool
+	fotoPend   string // diagnóstico: `chimu diag foto X.png` guarda el próximo cuadro
 }
 
 func valor(args []string, flag string) string {
@@ -91,6 +107,8 @@ func main() {
 		fmt.Println("       chimu proyectos | estado | abrir <path> | casa | sumar <role> | sacar <role>")
 		fmt.Println("       chimu meet [\"topic\"] [--con id,id] [--rondas N]   team meeting, right away (same as: reunion, junta, sala, planning)")
 		fmt.Println("       chimu decir \"…\" [--a id]  |  chimu pasar          speak, or pass, in the meeting when you have the floor")
+		fmt.Println("       chimu elegir <opciones.json> | preguntar \"…\" | verificar \"…\"   ask the person (waits for the answer; chimu elegir --help)")
+		fmt.Println("       chimu esperar <N> | bandeja                                 wait again for def N · what is waiting in the inbox")
 		return
 	}
 	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
@@ -115,7 +133,8 @@ func main() {
 	prueba := tiene(args, "--autoprueba")
 	foto := valor(args, "--foto-reunion")
 
-	a := &App{terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}, ordenes: make(chan orden, 8)}
+	a := &App{terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}, ordenes: make(chan orden, 8),
+		espera: map[int][]chan string{}, perdidas: make(chan int, 16), resueltas: map[int]resuelta{}, texs: map[string]textura{}}
 	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagMsaa4xHint | rl.FlagVsyncHint | rl.FlagWindowHighdpi)
 	rl.SetTraceLogLevel(rl.LogError)
 	rl.InitWindow(1600, 960, "Chimu")
@@ -161,6 +180,7 @@ func main() {
 		}
 	}
 	a.interrumpirReunion("se cerró Chimu")
+	a.cerrarBandeja("Chimu closed")
 	if a.socket != nil {
 		a.socket.Close()
 		os.Remove(rutaSocket())
@@ -197,6 +217,8 @@ func (a *App) cuadro() {
 	dt := rl.GetFrameTime()
 	a.t += dt
 	a.atenderOrdenes()
+	a.atenderPerdidas()
+	a.pasoSonido()
 	a.pasoReunion()
 	for _, f := range []*Fuente{a.fT, a.fTb, a.fTm, a.fTmb, a.fUI, a.fUIc, a.fTit} {
 		f.Actualizar()
@@ -241,6 +263,27 @@ func (a *App) cuadro() {
 	areaPed := rl.Rectangle{X: m, Y: restoY + restoH*0.58 + m/2, Width: izq - m, Height: restoH*0.42 - m/2}
 	areaDer := rl.Rectangle{X: izq + m, Y: top + m, Width: W - izq - 2*m, Height: altoCuerpo - m*2}
 
+	if a.vistaBan && !a.casa {
+		a.entradaBandeja()
+	}
+	if a.vistaBan && !a.casa {
+		rl.BeginDrawing()
+		fondo(int32(W), int32(H), a.t)
+		a.barraSuperior(W, top, evs)
+		a.cuadroBandeja(W, H, top, pie)
+		a.pie(W, H, pie, git)
+		if a.visor != nil {
+			a.dibujarVisor(W, H)
+		}
+		if a.aviso != "" && a.t < a.avisoHasta && a.visor == nil {
+			w := a.fUI.Medir(a.aviso) + 40
+			chaflan(W/2-w/2, top+20, w, 40, 8, rl.Color{40, 0, 12, 240}, rojoNeon)
+			a.fUI.Texto(a.aviso, W/2-w/2+20, top+30, textoUI)
+		}
+		a.finCuadro()
+		return
+	}
+
 	enReunion := a.reu != nil && a.vistaReu
 	if enReunion {
 		a.entradaReunion()
@@ -262,7 +305,7 @@ func (a *App) cuadro() {
 		if a.opcAbierta {
 			a.panelOpciones(W, H)
 		}
-		rl.EndDrawing()
+		a.finCuadro()
 		return
 	}
 
@@ -293,7 +336,7 @@ func (a *App) cuadro() {
 	if a.opcAbierta {
 		a.panelOpciones(W, H)
 	}
-	rl.EndDrawing()
+	a.finCuadro()
 }
 
 func (a *App) barraSuperior(W, h float32, evs []Evento) {
@@ -313,7 +356,8 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 	} else {
 		x += a.botonCasa(x, 11) + 16
 		x += a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI) + 24
-		a.botonReunion(x, 11)
+		x += a.botonReunion(x, 11) + 12
+		a.botonBandeja(x, 11)
 	}
 	// contadores
 	trab, linea := 0, 0
@@ -611,6 +655,9 @@ func (a *App) entradaReunion() {
 		if rl.IsKeyPressed(rl.KeyM) {
 			a.vistaReu = false
 		}
+		if rl.IsKeyPressed(rl.KeyI) {
+			a.alternarBandeja()
+		}
 		for rl.GetCharPressed() != 0 {
 		}
 		return
@@ -654,6 +701,9 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 	}
 	if a.reu != nil && alt && rl.IsKeyPressed(rl.KeyM) {
 		a.vistaReu = true
+	}
+	if alt && rl.IsKeyPressed(rl.KeyI) {
+		a.alternarBandeja()
 	}
 	if a.teclearChat() { // turno de la persona en la reunión: el teclado va a su chat
 		return

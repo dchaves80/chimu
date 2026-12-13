@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -216,6 +217,11 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"**Cuando {persona} te pida una reunión, usá siempre `chimu reunion`: nunca la armes a mano con SendMessage** (sin ese comando no hay "+
 		"mesa, ni panel, ni acta, ni turnos). Si te pide «reunión de equipo» sin más, convocala enseguida sin tema "+
 		"(`chimu reunion`): no le preguntes el tema, se trata en la reunión. No les avises nada a los roles; Chimu les avisa cuando les toque. Durante la reunión no le mandes mensajes a los roles: todo pasa por los turnos y el acta.\n\n"+
+		"**La bandeja de {persona}.** Todo lo que {persona} tenga que elegir, contestar o verificar (opciones de arte o sonido, una pregunta, "+
+		"una entrega para aprobar) va por la bandeja de Chimu, nunca por una página web ni por un archivo para que abra: `chimu elegir opciones.json` "+
+		"(opciones con imágenes y sonidos; el formato: `chimu elegir --help`), `chimu preguntar \"…\" [--opciones \"A|B\"]` o "+
+		"`chimu verificar \"…\" [archivos…]`. Corrélo con Bash **en segundo plano** (run_in_background): queda esperando hasta que {persona} "+
+		"responda y apriete GO, y te avisa al terminar con la respuesta, que también queda en `orquestador/elecciones/def<N>.json`. Mientras, seguí con lo tuyo.\n\n"+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
 		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
 		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))
@@ -252,6 +258,7 @@ func reciente(cwd, sid string) bool {
 // cerrarEquipo apaga las consolas (las sesiones quedan guardadas) y el vigía.
 func (a *App) cerrarEquipo() {
 	a.interrumpirReunion("se cerró el equipo")
+	a.cerrarBandeja("the team closed")
 	if a.vig != nil {
 		a.vig.fin.Store(true)
 	}
@@ -326,6 +333,7 @@ func (a *App) cargarProyecto(proy string, nuevo bool, orqFlag string) error {
 	}
 	a.cerrarEquipo()
 	a.casa, a.proy, a.conf = false, proy, conf
+	a.cargarBandeja()
 	recordarProyecto(proy)
 	confiarCarpeta(proy) // elegir el proyecto en Chimu cuenta como «sí, confío»
 
@@ -496,7 +504,9 @@ type orden struct {
 	Cmd   string   `json:"cmd"`
 	Args  []string `json:"args"`
 	Quien string   `json:"quien,omitempty"` // CHIMU_ROL de la consola que dio la orden
+	Cwd   string   `json:"cwd,omitempty"`   // carpeta de quien la dio: las rutas relativas salen de ahí
 	resp  chan string
+	fin   chan string // la respuesta de una definición (la bandeja), cuando llegue
 }
 
 // escuchar atiende el socket de control; cada orden se resuelve en el hilo
@@ -527,9 +537,19 @@ func (a *App) escuchar() {
 				return
 			}
 			o.resp = make(chan string, 1)
+			o.fin = make(chan string, 1)
 			a.ordenes <- o
 			select {
 			case r := <-o.resp:
+				if r == esperarMarca { // una definición: se espera hasta que la persona responda
+					r = <-o.fin
+					if _, err := c.Write([]byte(r)); err != nil && !strings.HasPrefix(r, "error") {
+						if n := numDef(r); n > 0 { // quien esperaba ya no está: se le escribe en la consola
+							a.perdidas <- n
+						}
+					}
+					return
+				}
 				c.Write([]byte(r))
 			case <-time.After(15 * time.Second):
 				c.Write([]byte("error: Chimu did not answer"))
@@ -630,6 +650,19 @@ func (a *App) ejecutar(o orden) string {
 			return "error: " + err.Error()
 		}
 		return s
+	case "elegir", "pick", "preguntar", "ask", "verificar", "verify":
+		d, err := a.nuevaDefinicion(o)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		a.espera[d.N] = append(a.espera[d.N], o.fin)
+		return esperarMarca
+	case "esperar", "wait":
+		return a.esperarDef(o)
+	case "bandeja", "inbox":
+		return a.listarBandeja()
+	case "diag":
+		return a.diag(o.Args)
 	case "estado":
 		var b strings.Builder
 		if a.casa {
@@ -654,6 +687,9 @@ func (a *App) ejecutar(o orden) string {
 			fmt.Fprintf(&b, "meeting «%s»: floor: %s\n", r.tema, turno)
 		} else if !a.casa {
 			b.WriteString("no meeting in progress (old minutes are history; `chimu meet` starts one)\n")
+		}
+		if len(a.ban) > 0 {
+			fmt.Fprintf(&b, "inbox: %d waiting for %s (chimu bandeja)\n", len(a.ban), perfil.Nombre)
 		}
 		return b.String()
 	}
@@ -681,13 +717,18 @@ func cliente(args []string) int {
 		}
 		return 0
 	}
+	if (ordenesBandeja[args[0]] || args[0] == "esperar" || args[0] == "wait" || args[0] == "bandeja" || args[0] == "inbox") && (tiene(args[1:], "--help") || tiene(args[1:], "-h")) {
+		fmt.Println(ayudaElegir)
+		return 0
+	}
 	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Chimu is not open (start it with «chimu»).")
 		return 1
 	}
 	defer c.Close()
-	o := orden{Cmd: args[0], Args: args[1:], Quien: os.Getenv("CHIMU_ROL")}
+	cwd, _ := os.Getwd()
+	o := orden{Cmd: args[0], Args: args[1:], Quien: os.Getenv("CHIMU_ROL"), Cwd: cwd}
 	if o.Cmd == "decir" && soloBanderas(o.Args) { // el texto viene por la entrada estándar
 		if st, _ := os.Stdin.Stat(); st.Mode()&os.ModeCharDevice == 0 {
 			b, _ := io.ReadAll(os.Stdin)
@@ -697,6 +738,9 @@ func cliente(args []string) int {
 	json.NewEncoder(c).Encode(o)
 	c.(*net.UnixConn).CloseWrite()
 	b, _ := bufio.NewReader(c).ReadString(0)
+	if b == "" && (ordenesBandeja[o.Cmd] || o.Cmd == "esperar" || o.Cmd == "wait") {
+		b = "error: Chimu closed the connection before the answer. Check with «chimu bandeja» and wait again with «chimu esperar <N>»."
+	}
 	fmt.Println(strings.TrimRight(b, "\n"))
 	if strings.HasPrefix(b, "error") {
 		return 1
@@ -704,7 +748,17 @@ func cliente(args []string) int {
 	return 0
 }
 
-var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "pasar": true, "terminar": true}
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "pasar": true, "terminar": true,
+	"elegir": true, "pick": true, "preguntar": true, "ask": true, "verificar": true, "verify": true, "esperar": true, "wait": true, "bandeja": true, "inbox": true, "diag": true}
+
+// numDef: el número de def de una respuesta («… answered def 7 …»).
+func numDef(r string) int {
+	if i := strings.Index(r, " def "); i >= 0 {
+		n, _ := strconv.Atoi(strings.Fields(r[i+5:])[0])
+		return n
+	}
+	return 0
+}
 
 // soloBanderas: decir sin texto (solo "--a id" o "-"): se lee de la entrada.
 func soloBanderas(args []string) bool {
