@@ -205,11 +205,13 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"corré `chimu meet` **enseguida**, sin preguntar el tema y **sin investigar cómo funciona Chimu** (ni `--help` ni el código): todo lo "+
 		"que necesitás está acá. No revises antes si hay una en curso: corré `chimu meet` y, si ya hay una, el comando te lo dice. "+
 		"**Solo Chimu sabe si hay una reunión en curso** (`chimu estado`, o la consigna que te llega en tu turno): las actas de "+
-		"`reuniones/` son historia, aunque una haya quedado sin conclusiones. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
+		"`reuniones/` son historia, aunque una haya quedado sin conclusiones. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos, sin límite de rondas; el tema es opcional: sin tema "+
 		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
 		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla en su turno, como todos. "+
 		"En la reunión sos **uno más en la mesa**, no un intermediario: hablás en tu turno como cualquiera; al final Chimu te pide las "+
-		"conclusiones (lo que dijo el equipo), porque después repartís los pedidos. "+
+		"conclusiones (lo que dijo el equipo). **Lo único decidido es lo que {persona} aprobó**: lo demás son propuestas, y no repartís "+
+		"pedidos de una reunión hasta que {persona} te diga cuáles se hacen. La reunión sigue ronda tras ronda hasta que {persona} la "+
+		"cierra: no la cierres vos ni la des por terminada. "+
 		"Convocá una cuando haya que decidir algo entre varios (cómo se trabaja, cómo se documenta, un diseño), no para tareas de uno solo. "+
 		"**Cuando {persona} te pida una reunión, usá siempre `chimu reunion`: nunca la armes a mano con SendMessage** (sin ese comando no hay "+
 		"mesa, ni panel, ni acta, ni turnos). Si te pide «reunión de equipo» sin más, convocala enseguida sin tema "+
@@ -607,6 +609,15 @@ func (a *App) ejecutar(o orden) string {
 			return "error: " + err.Error()
 		}
 		return s
+	case "terminar":
+		if o.Quien != "" {
+			return "error: only " + perfil.Nombre + " ends the meeting (■ END)"
+		}
+		if a.reu == nil || a.reu.fin {
+			return "error: there is no meeting going on"
+		}
+		a.cortar()
+		return "Closing the meeting: the orchestrator writes the conclusions."
 	case "decir":
 		s, err := a.decir(o.Quien, o.Args)
 		if err != nil {
@@ -687,7 +698,7 @@ func cliente(args []string) int {
 	return 0
 }
 
-var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true}
+var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "terminar": true}
 
 // soloBanderas: decir sin texto (solo "--a id" o "-"): se lee de la entrada.
 func soloBanderas(args []string) bool {

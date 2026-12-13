@@ -62,7 +62,8 @@ type Reunion struct {
 	convoca string // quien la convocó: habla primero
 	acta    string // ruta absoluta
 	part    []string
-	rondas  int
+	rondas  int // 0: sin límite, sigue hasta que la persona la cierra
+	ronda   int // la última ronda puesta en la cola
 	cola    []*turno
 	actual  *turno
 	dichas  []intervencion
@@ -74,6 +75,8 @@ type Reunion struct {
 	inicioT float32
 	fin     bool
 	finT    float32
+	jev     chan string // la respuesta de JEV (a quién le habla la persona) mientras se espera
+	jevTxt  string      // lo que dijo la persona, retenido hasta que JEV contesta
 }
 
 var verdeUI = rl.Color{0, 255, 102, 255}
@@ -115,7 +118,7 @@ func (a *App) convocar(quien string, args []string) (string, error) {
 		quien = persona
 	}
 	var tema []string
-	con, rondas := "", 2
+	con, rondas := "", 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--con":
@@ -183,27 +186,41 @@ func (a *App) convocar(quien string, args []string) (string, error) {
 	if abierta {
 		tit = t
 	}
-	cab := fmt.Sprintf("# %s\n\n- Fecha: %s\n- Convocó: %s\n- Participan: %s\n- Rondas: %d\n\n",
-		tit, time.Now().Format("2006-01-02 15:04"), a.nombreReu(quien), strings.Join(nombres, ", "), rondas)
+	rondasTxt := fmt.Sprintf("sin límite: sigue hasta que %s la cierra", perfil.Nombre)
+	if rondas > 0 {
+		rondasTxt = strconv.Itoa(rondas)
+	}
+	cab := fmt.Sprintf("# %s\n\n- Fecha: %s\n- Convocó: %s\n- Participan: %s\n- Rondas: %s\n\n",
+		tit, time.Now().Format("2006-01-02 15:04"), a.nombreReu(quien), strings.Join(nombres, ", "), rondasTxt)
 	if err := os.WriteFile(acta, []byte(cab), 0o644); err != nil {
 		return "", err
 	}
-	for n := 1; n <= rondas; n++ {
-		for _, id := range part {
-			r.cola = append(r.cola, &turno{quien: id, ronda: n, tipo: "ronda"})
-		}
-	}
-	if _, ok := a.terms["orquestador"]; ok {
-		if !contiene(part, "orquestador") {
-			r.part = append(r.part, "orquestador") // escribe las conclusiones: también se sienta
-		}
-		r.cola = append(r.cola, &turno{quien: "orquestador", tipo: "cerrar"})
+	if _, ok := a.terms["orquestador"]; ok && !contiene(r.part, "orquestador") {
+		r.part = append(r.part, "orquestador") // escribe las conclusiones: también se sienta
 	}
 	a.reu = r
+	a.siguienteRonda()
 	a.vistaReu = true
 	a.esc.Mesa(r.part)
 	rel, _ := filepath.Rel(a.proy, acta)
-	return fmt.Sprintf("Meeting started (%d rounds, %d participants). Minutes: %s. Chimu gives each one the floor in turn: wait for yours.", rondas, len(r.part), rel), nil
+	return fmt.Sprintf("Meeting started (%d participants; it goes on until %s closes it). Minutes: %s. Chimu gives each one the floor in turn: wait for yours.", len(r.part), perfil.Nombre, rel), nil
+}
+
+// siguienteRonda pone en la cola la ronda que sigue. Sin límite de rondas la
+// reunión sigue hasta que la persona la cierra (■ END); con límite, después
+// de la última vienen las conclusiones.
+func (a *App) siguienteRonda() {
+	r := a.reu
+	if r.rondas > 0 && r.ronda >= r.rondas {
+		if _, ok := a.terms["orquestador"]; ok {
+			r.cola = append(r.cola, &turno{quien: "orquestador", tipo: "cerrar"})
+		}
+		return
+	}
+	r.ronda++
+	for _, id := range r.part {
+		r.cola = append(r.cola, &turno{quien: id, ronda: r.ronda, tipo: "ronda"})
+	}
 }
 
 func contiene(xs []string, x string) bool {
@@ -274,11 +291,14 @@ func (a *App) decir(quien string, args []string) (string, error) {
 	if para != "" && !contiene(r.part, para) {
 		return "", fmt.Errorf("«%s» is not in this meeting", para)
 	}
-	if r.actual.quien != quien {
+	if r.actual.quien != quien || r.jev != nil {
 		return "", fmt.Errorf("it is not your turn: %s has the floor", a.nombreReu(r.actual.quien))
 	}
 	if texto == "" && quien != persona {
 		return "", fmt.Errorf("say something: chimu decir \"…\" [--a id]")
+	}
+	if quien == persona && para == "" && a.hablaPersona(texto) {
+		return "Noted in the minutes.", nil
 	}
 	a.anotar(r.actual, texto, para)
 	return "Noted in the minutes. Your turn is over: wait, do nothing else.", nil
@@ -400,8 +420,10 @@ func (a *App) consigna(t *turno) string {
 	var s string
 	switch {
 	case t.tipo == "cerrar":
-		s = cab + fmt.Sprintf("Terminaron las rondas. Releé el acta `%s` y escribí las conclusiones con `chimu decir`: qué se decidió, qué quedó abierto y qué pedidos salen (para quién). "+
-			"Sos uno más en la reunión: las conclusiones son lo que dijo el equipo, no tu opinión. Después, anotá esos pedidos y repartilos como siempre.", rel)
+		s = cab + fmt.Sprintf("{persona} cerró la reunión (o terminaron las rondas). Releé el acta `%s` y escribí las conclusiones con `chimu decir`. **Decidido es solo lo que {persona} dijo o aprobó en el acta**: lo que propuso el equipo "+
+			"y {persona} no aprobó va como «propuesto, falta que {persona} decida», aunque todos estén de acuerdo. Los pedidos que salen van como propuesta. "+
+			"Las conclusiones son lo que dijo el equipo, no tu opinión. **No anotes ni repartas ningún pedido hasta que {persona} los apruebe** "+
+			"en tu consola: cuando termine la reunión, preguntale cuáles se hacen.", rel)
 	case t.tipo == "respuesta":
 		s = cab + fmt.Sprintf("%s te pregunta: «%s». Leé el acta `%s` si necesitás contexto y respondé. ", a.nombreReu(t.deQuien), unaLinea(t.pregunta), rel) + como
 	case t.quien == r.convoca && t.ronda == 1 && len(r.dichas) == 0:
@@ -411,7 +433,12 @@ func (a *App) consigna(t *turno) string {
 			s = cab + fmt.Sprintf("Convocaste esta reunión y hablás primero: presentá el tema, el contexto y qué hay que decidir. El acta es `%s`. ", rel) + como
 		}
 	default:
-		s = cab + fmt.Sprintf("Ronda %d de %d: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. Sos uno más en la mesa. ", t.ronda, r.rondas, rel) + como
+		ronda := fmt.Sprintf("Ronda %d (la reunión sigue hasta que {persona} la cierre)", t.ronda)
+		if r.rondas > 0 {
+			ronda = fmt.Sprintf("Ronda %d de %d", t.ronda, r.rondas)
+		}
+		s = cab + fmt.Sprintf("%s: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. Sos uno más en la mesa. **Contestá solo lo que te preguntaron a vos**: si una pregunta del acta fue para otro, "+
+			"no la contestes ni hables por él (ya le tocó o le va a tocar). No te despidas ni cierres: la reunión sigue hasta que {persona} la cierre. ", ronda, rel) + como
 	}
 	return personalizar(s)
 }
@@ -431,7 +458,19 @@ func (a *App) pasoReunion() {
 		a.esc.habla = ""
 		return
 	}
+	if r.jev != nil { // esperando a JEV para saber a quién le habló la persona
+		select {
+		case para := <-r.jev:
+			r.jev = nil
+			a.anotar(r.actual, r.jevTxt, para)
+		default:
+		}
+		return
+	}
 	if r.actual == nil {
+		if len(r.cola) == 0 {
+			a.siguienteRonda()
+		}
 		if len(r.cola) == 0 {
 			a.terminarReunion("")
 			return
@@ -501,10 +540,13 @@ func (a *App) enviarChat() {
 			}
 		}
 	}
-	if r.actual == nil || r.actual.quien != persona { // fuera de su turno el chat está bloqueado
+	if r.actual == nil || r.actual.quien != persona || r.jev != nil { // fuera de su turno el chat está bloqueado
 		return
 	}
 	r.entrada = ""
+	if para == "" && a.hablaPersona(txt) {
+		return
+	}
 	a.anotar(r.actual, txt, para)
 }
 
@@ -666,6 +708,9 @@ func (a *App) franjaReunion(rr rl.Rectangle) {
 	x += a.fUI.Texto(est, x, y, rl.Color{0, 255, 102, pulso}) + 18
 	d := time.Since(r.inicio).Round(time.Second)
 	x += a.fUI.Texto(fmt.Sprintf("%02d:%02d", int(d.Minutes()), int(d.Seconds())%60), x, y, textoUI) + 18
+	if !r.fin && r.ronda > 0 {
+		x += a.fUI.Texto(fmt.Sprintf("ROUND %d", r.ronda), x, y, tenue) + 18
+	}
 	x += a.fUI.Texto(mayus(r.tema), x, y, verdeUI) + 24
 
 	// botones a la derecha
@@ -940,4 +985,65 @@ func (a *App) interrumpirReunion(por string) {
 		fmt.Fprintf(f, "---\n\n**Reunión interrumpida (%s, %s): no terminó y no hay conclusiones. No sigue en curso.**\n", por, time.Now().Format("15:04"))
 		f.Close()
 	}
+}
+
+// nombrado: el primer participante nombrado en el texto (por su id o por la
+// primera palabra de su nombre, sin importar mayúsculas ni tildes).
+func (a *App) nombrado(txt string) string {
+	norm := func(s string) string {
+		return strings.ToLower(strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "Á", "a", "É", "e", "Í", "i", "Ó", "o", "Ú", "u").Replace(s))
+	}
+	palabras := strings.FieldsFunc(norm(txt), func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == 'ñ' || c == '-' || c == '_')
+	})
+	mejor, pos := "", len(palabras)
+	for _, id := range a.reu.part {
+		if id == persona {
+			continue
+		}
+		claves := []string{norm(id)}
+		if n := strings.Fields(norm(a.nombreReu(id))); len(n) > 0 {
+			claves = append(claves, n[0])
+		}
+		for i, w := range palabras {
+			if i < pos && contiene(claves, w) {
+				mejor, pos = id, i
+			}
+		}
+	}
+	return mejor
+}
+
+// hablaPersona: la persona dijo algo sin @. ¿A quién le habla? Con JEV se
+// pregunta en segundo plano (el turno queda retenido hasta la respuesta, como
+// mucho unos segundos) y devuelve true; sin JEV, decide por nombre acá mismo
+// y devuelve false para que se anote enseguida.
+func (a *App) hablaPersona(texto string) bool {
+	r := a.reu
+	clave := claveJev()
+	if clave == "" || strings.TrimSpace(texto) == "" {
+		if strings.Contains(texto, "?") {
+			if p := a.nombrado(texto); p != "" {
+				a.anotar(r.actual, texto, p)
+				return true
+			}
+		}
+		return false
+	}
+	ctx, cand := a.contextoJev()
+	ch := make(chan string, 1)
+	r.jev, r.jevTxt = ch, texto
+	r.aviso, r.avisoT = "◌ JEV: WHO ARE YOU TALKING TO…", a.t
+	nombre := a.nombrado(texto)
+	go func() {
+		p, ok := destinatarioJev(clave, ctx, texto, cand)
+		if !ok { // JEV no contestó: por nombre, si hubo pregunta
+			p = ""
+			if strings.Contains(texto, "?") {
+				p = nombre
+			}
+		}
+		ch <- p
+	}()
+	return true
 }
