@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -110,4 +111,46 @@ func (a *App) contextoJev() (string, map[string]string) {
 		b.WriteString(a.nombreReu(d.quien) + ": " + unaLinea(t) + "\n")
 	}
 	return b.String(), cand
+}
+
+// pertinentesJev: de los que no participaron de un intercambio, a quiénes les
+// sirve saberlo para su trabajo. Sin JEV (o si falla) no se le pasa a nadie:
+// igual lo leen en el acta cuando les toca.
+func pertinentesJev(clave, contexto, intercambio string, otros map[string]string) []string {
+	if clave == "" || len(otros) == 0 {
+		return nil
+	}
+	qs := map[string]any{}
+	for id, desc := range otros {
+		qs[id] = map[string]any{"type": "noul", "instructions": "¿A " + desc + " le sirve enterarse de este intercambio para su trabajo " +
+			"(le cambia algo, lo involucra o tiene que tenerlo en cuenta)? Si no tiene nada que ver con su puesto, no."}
+	}
+	cuerpo, _ := json.Marshal(map[string]any{"model": "jev-latest", "state": contexto + "\n\nEL INTERCAMBIO:\n" + intercambio, "questions": qs})
+	req, err := http.NewRequest("POST", jevURL, bytes.NewReader(cuerpo))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+clave)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := (&http.Client{Timeout: 6 * time.Second}).Do(req)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	var j struct {
+		Answers map[string]struct {
+			Noul float64 `json:"noul"`
+		} `json:"answers"`
+	}
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&j) != nil {
+		return nil
+	}
+	var r []string
+	for id := range otros {
+		if j.Answers[id].Noul >= 0.5 {
+			r = append(r, id)
+		}
+	}
+	sort.Strings(r)
+	return r
 }

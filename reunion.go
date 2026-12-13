@@ -77,6 +77,14 @@ type Reunion struct {
 	finT    float32
 	jev     chan string // la respuesta de JEV (a quién le habla la persona) mientras se espera
 	jevTxt  string      // lo que dijo la persona, retenido hasta que JEV contesta
+	comp    chan compartir
+}
+
+// compartir: un intercambio de la persona con uno, que se les pasa (sin que
+// contesten) a los demás a los que JEV dice que les sirve.
+type compartir struct {
+	ids         []string
+	intercambio string
 }
 
 var verdeUI = rl.Color{0, 255, 102, 255}
@@ -366,9 +374,66 @@ func (a *App) anotar(t *turno, texto, para string) {
 			a.esc.rayos = append(a.esc.rayos, Rayo{de: de, a: dst, color: colorDe(de.M.Color, 255)})
 		}
 	}
+	if t.tipo == "respuesta" && t.deQuien == persona && !strings.HasPrefix(texto, "_(") {
+		a.compartirIntercambio(t, texto)
+	}
 	if t.tipo == "cerrar" {
 		a.terminarReunion("")
 	}
+}
+
+// compartirIntercambio: la persona le preguntó algo a uno y ya contestó. JEV
+// decide a quiénes más les sirve saberlo; a esos se les pasa la pregunta y la
+// respuesta para que estén al tanto, sin que contesten.
+func (a *App) compartirIntercambio(t *turno, respuesta string) {
+	r := a.reu
+	otros := map[string]string{}
+	for _, id := range r.part {
+		if id != persona && id != t.quien {
+			otros[id] = fmt.Sprintf("%s (puesto: %s)", a.nombreReu(id), id)
+		}
+	}
+	inter := fmt.Sprintf("%s le preguntó a %s: «%s»\n%s respondió: «%s»", perfil.Nombre, a.nombreReu(t.quien), unaLinea(t.pregunta), a.nombreReu(t.quien), unaLinea(respuesta))
+	ctx, _ := a.contextoJev()
+	clave := claveJev()
+	ch := make(chan compartir, 1)
+	r.comp = ch
+	go func() { ch <- compartir{ids: pertinentesJev(clave, ctx, inter, otros), intercambio: inter} }()
+}
+
+// recibirCompartir: llegó la decisión de JEV; se les pasa a los elegidos.
+func (a *App) recibirCompartir() {
+	r := a.reu
+	if r.comp == nil {
+		return
+	}
+	var c compartir
+	select {
+	case c = <-r.comp:
+		r.comp = nil
+	default:
+		return
+	}
+	var nombres []string
+	for _, id := range c.ids {
+		term := a.terms[id]
+		if term == nil || !term.viva.Load() {
+			continue
+		}
+		term.Pegar(personalizar("[Reunión de equipo · para que estés al tanto] " + strings.ReplaceAll(c.intercambio, "\n", " / ") +
+			" — No contestes ni uses `chimu decir`: solo tenelo en cuenta para tu trabajo. Respondé acá únicamente «ok»."))
+		term.enviar(ultraviolet.KeyPressEvent{Code: ultraviolet.KeyEnter})
+		nombres = append(nombres, a.nombreReu(id))
+	}
+	if len(nombres) == 0 {
+		return
+	}
+	nota := "_(Chimu se lo pasó para que estén al tanto a: " + strings.Join(nombres, ", ") + ")_"
+	if f, err := os.OpenFile(r.acta, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintf(f, "%s\n\n", nota)
+		f.Close()
+	}
+	r.dichas = append(r.dichas, intervencion{quien: "", texto: nota, cuando: time.Now()})
 }
 
 func (a *App) terminarReunion(nota string) {
@@ -471,6 +536,7 @@ func (a *App) pasoReunion() {
 		a.esc.habla = ""
 		return
 	}
+	a.recibirCompartir()
 	if r.jev != nil { // esperando a JEV para saber a quién le habló la persona
 		select {
 		case para := <-r.jev:
@@ -846,7 +912,7 @@ func (a *App) panelActa(rr rl.Rectangle) {
 		b.lineas = acomodar(f, texto, ancho-28)
 		b.ancho = ancho
 		b.alto = lh*float32(len(b.lineas)+1) + 18
-		if d.texto == "_(pasa)_" { // un pase: una línea chica, sin globo
+		if d.texto == "_(pasa)_" || d.quien == "" { // un pase o una nota de Chimu: una línea chica, sin globo
 			b.pasa, b.alto = true, lh+2
 		}
 		bloques = append(bloques, b)
@@ -899,6 +965,9 @@ func (a *App) panelActa(rr rl.Rectangle) {
 		if b.pasa {
 			if y+b.alto > top && y < bottom {
 				s := "◦ " + mayus(a.nombreReu(b.quien)) + " PASSES"
+				if b.quien == "" {
+					s = "◦ " + mayus(strings.Trim(strings.Replace(b.lineas[0], "Chimu se lo pasó para que estén al tanto a:", "shared, for context, with", 1), "()"))
+				}
 				if b.derecha {
 					f.Texto(s, in.X+in.Width-f.Medir(s)-12, y, tenue)
 				} else {
