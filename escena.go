@@ -92,6 +92,7 @@ type Entidad struct {
 	PosObj    rl.Vector3 // a dónde va (al sumar o sacar roles se reacomodan)
 	oculta    bool       // todavía no nació: espera la chispa del orquestador
 	crece     float32    // 0..1 al nacer
+	achica    float32    // 0..1: en la mesa de reunión las entidades se achican
 }
 
 // nacimiento: una chispa sale del orquestador hacia la entidad nueva.
@@ -127,6 +128,8 @@ type Escena struct {
 	mesa                         map[string]bool // en reunión: quiénes se sientan a la mesa
 	habla                        string          // quién tiene la palabra
 	mesaOn                       float32         // 0..1, la mesa aparece y se apaga
+	asiento                      rl.Vector3      // el lugar de la persona en la mesa
+	hayAsiento                   bool
 	nacen                        []nacimiento
 }
 
@@ -174,9 +177,20 @@ func (e *Escena) acomodar() {
 				fuera = append(fuera, en)
 			}
 		}
+		n := len(den)
+		e.hayAsiento = e.mesa[persona]
+		if e.hayAsiento {
+			n++
+		}
+		lugar := func(i int) rl.Vector3 {
+			a := float64(i)/float64(n)*2*math.Pi + math.Pi/2
+			return rl.Vector3{X: float32(math.Cos(a)) * 3.0, Y: 1.35, Z: float32(math.Sin(a)) * 3.0}
+		}
 		for i, en := range den {
-			a := float64(i)/float64(len(den))*2*math.Pi + math.Pi/2
-			en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 2.9, Y: 1.35, Z: float32(math.Sin(a)) * 2.9}
+			en.PosObj = lugar(i)
+		}
+		if e.hayAsiento {
+			e.asiento = lugar(n - 1)
 		}
 		for i, en := range fuera {
 			a := float64(i)/float64(max(1, len(fuera)))*2*math.Pi + math.Pi/2 + 0.4
@@ -211,7 +225,7 @@ func (e *Escena) Mesa(ids []string) {
 // Rearmar cambia de equipo sin recargar shaders. Con encender, los roles
 // nacen uno por uno: el orquestador les manda una chispa.
 func (e *Escena) Rearmar(ms []*Miembro, encender bool) {
-	e.Ents, e.rayos, e.nacen, e.mesa, e.habla = nil, nil, nil, nil, ""
+	e.Ents, e.rayos, e.nacen, e.mesa, e.habla, e.hayAsiento = nil, nil, nil, nil, "", false
 	for i, m := range ms {
 		e.Ents = append(e.Ents, nuevaEntidad(m, i))
 	}
@@ -293,10 +307,11 @@ func (e *Escena) Reaccionar(ev Evento) {
 }
 
 func (en *Entidad) escala() float32 {
+	k := en.crece * (1 - 0.42*en.achica)
 	if en.forma == 0 {
-		return 0.9 * en.crece
+		return 0.9 * k
 	}
-	return 0.62 * en.crece
+	return 0.62 * k
 }
 
 func math32Max(a, b float32) float32 {
@@ -338,6 +353,7 @@ func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 		if !en.oculta && en.crece < 1 {
 			en.crece = clamp01(en.crece + dt*1.4)
 		}
+		en.achica = e.mesaOn
 		obj, ag := float32(0.12), float32(0.05)
 		switch en.M.Estado {
 		case "idle":
@@ -405,15 +421,17 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 		rl.SetTextureFilter(e.rt.Texture, rl.FilterBilinear)
 	}
 	t := e.t
+	k := e.mesaOn * e.mesaOn * (3 - 2*e.mesaOn)
+	dist, alto := lerp(e.dist, 10.5, k), lerp(e.alto, 7.4, k)
 	e.cam = rl.Camera3D{
-		Position:   rl.Vector3{X: float32(math.Cos(float64(e.angulo))) * e.dist, Y: e.alto, Z: float32(math.Sin(float64(e.angulo))) * e.dist},
-		Target:     rl.Vector3{X: 0, Y: 1.2, Z: 0},
+		Position:   rl.Vector3{X: float32(math.Cos(float64(e.angulo))) * dist, Y: alto, Z: float32(math.Sin(float64(e.angulo))) * dist},
+		Target:     rl.Vector3{X: 0, Y: lerp(1.2, 0.7, k), Z: 0},
 		Up:         rl.Vector3{X: 0, Y: 1, Z: 0},
 		Fovy:       42,
 		Projection: rl.CameraPerspective,
 	}
 	rl.BeginTextureMode(e.rt)
-	rl.ClearBackground(rl.Color{4, 1, 8, 255})
+	rl.ClearBackground(rl.Color{4, uint8(1 + 6*k), 8, 255})
 	rl.BeginMode3D(e.cam)
 
 	// grilla del piso, que se apaga lejos del centro
@@ -424,7 +442,7 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 			if a <= 0 {
 				continue
 			}
-			c := rl.Color{255, 0, 64, uint8(a * a * 70)}
+			c := rl.Color{uint8(255 * (1 - k)), uint8(255 * k), uint8(64 + 38*k), uint8(a * a * (70 + 30*k))}
 			rl.DrawLine3D(rl.Vector3{X: float32(i), Y: 0, Z: float32(j)}, rl.Vector3{X: float32(i), Y: 0, Z: float32(j + 1)}, c)
 			rl.DrawLine3D(rl.Vector3{X: float32(j), Y: 0, Z: float32(i)}, rl.Vector3{X: float32(j + 1), Y: 0, Z: float32(i)}, c)
 		}
@@ -457,7 +475,10 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	for _, ry := range e.rayos {
 		e.dibujarRayo(ry)
 	}
-	// brillos (aditivos, al final)
+	// brillos (aditivos, al final). Sin escribir profundidad: si no, el
+	// cuadrado de un halo tapa a los que están detrás y se ven cortes rectos.
+	rl.DrawRenderBatchActive()
+	rl.DisableDepthMask()
 	rl.BeginBlendMode(rl.BlendAdditive)
 	for _, en := range e.Ents {
 		c := en.centro(t)
@@ -494,6 +515,8 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 		}
 	}
 	rl.EndBlendMode()
+	rl.DrawRenderBatchActive()
+	rl.EnableDepthMask()
 	rl.EndMode3D()
 	rl.EndTextureMode()
 
@@ -511,6 +534,17 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 		en.Pantalla = cp
 		en.RadioPant = float32(math.Abs(float64(borde.Y - cp.Y)))
 		rotulo(fu, fc, en, sp, en.M.ID == seleccion, t)
+	}
+	if e.hayAsiento && e.mesaOn > 0.5 {
+		p := rl.GetWorldToScreenEx(rl.Vector3{X: e.asiento.X, Y: 1.95, Z: e.asiento.Z}, e.cam, w, h)
+		s := "◆ " + mayus(perfil.Nombre) + " · YOU"
+		c := verdeMatrix
+		if e.habla == persona {
+			s = "◆ " + mayus(perfil.Nombre) + " · YOUR TURN"
+			c.A = uint8(180 + 75*math.Sin(float64(t*5)))
+		}
+		x := float32(math.Max(8, math.Min(float64(w)-float64(fu.Medir(s))-8, float64(p.X-fu.Medir(s)/2))))
+		fu.Texto(s, x, p.Y, c)
 	}
 	rl.EndTextureMode()
 	return tex
@@ -710,36 +744,108 @@ func puntoArco(a, b rl.Vector3, f float32) rl.Vector3 {
 	return q
 }
 
-// dibujarMesa: una mesa de luz en el centro y el rayo de quien habla.
+var verdeMatrix = rl.Color{0, 255, 102, 255}
+
+func verdeA(a float32) rl.Color { return rl.Color{0, 255, 102, uint8(clamp01(a) * 255)} }
+
+// dibujarMesa: la sala de reuniones digital. Una mesa holográfica verde
+// (estilo matrix) con un holograma que gira encima, columnas de datos que
+// suben alrededor, un aro en el piso bajo cada asiento, el asiento de la
+// persona y el rayo de quien tiene la palabra.
 func (e *Escena) dibujarMesa(t float32) {
 	k := e.mesaOn
-	ambar := func(a float32) rl.Color { return rl.Color{255, 196, 0, uint8(clamp01(a) * 255)} }
-	y := float32(0.85)
-	for i := 0; i < 4; i++ {
-		r := 1.25 - float32(i)*0.28
-		anillo(rl.Vector3{Y: y}, r, rl.MatrixRotateY(t*0.25*float32(1-2*(i%2))), 72, ambar(k*(0.55-float32(i)*0.1)), 6-i, 0.7)
+	y := float32(0.95)
+	// la tapa: anillos concéntricos que giran en sentidos opuestos y radios
+	for i := 0; i < 5; i++ {
+		r := 1.7 - float32(i)*0.3
+		anillo(rl.Vector3{Y: y}, r, rl.MatrixRotateY(t*0.22*float32(1-2*(i%2))), 96, verdeA(k*(0.7-float32(i)*0.1)), 8-i, 0.75)
 	}
-	anillo(rl.Vector3{Y: 0.03}, 2.9, rl.MatrixIdentity(), 128, ambar(k*0.25), 0, 0)
-	// patas de luz y un haz que sube del centro
-	for i := 0; i < 6; i++ {
-		a := float64(i)/6*2*math.Pi + float64(t*0.1)
-		x, z := float32(math.Cos(a))*1.25, float32(math.Sin(a))*1.25
-		rl.DrawLine3D(rl.Vector3{X: x, Y: 0.02, Z: z}, rl.Vector3{X: x, Y: y, Z: z}, ambar(k*0.25))
+	for i := 0; i < 24; i++ {
+		a := float64(i)/24*2*math.Pi + float64(t*0.05)
+		c, sn := float32(math.Cos(a)), float32(math.Sin(a))
+		rl.DrawLine3D(rl.Vector3{X: c * 0.35, Y: y, Z: sn * 0.35}, rl.Vector3{X: c * 1.7, Y: y, Z: sn * 1.7}, verdeA(k*0.18))
 	}
-	rl.DrawLine3D(rl.Vector3{Y: y}, rl.Vector3{Y: y + 1.4 + 0.2*float32(math.Sin(float64(t*2)))}, ambar(k*0.35))
+	// el borde, con un pulso que lo recorre
+	anillo(rl.Vector3{Y: y}, 1.72, rl.MatrixIdentity(), 128, verdeA(k*0.9), 0, 0)
+	anillo(rl.Vector3{Y: y - 0.12}, 1.72, rl.MatrixIdentity(), 128, verdeA(k*0.35), 0, 0)
+	pa := float64(t * 1.3)
+	rl.DrawSphere(rl.Vector3{X: float32(math.Cos(pa)) * 1.72, Y: y, Z: float32(math.Sin(pa)) * 1.72}, 0.05, verdeA(k))
+	// la base: un cono de líneas hasta el piso
+	for i := 0; i < 12; i++ {
+		a := float64(i)/12*2*math.Pi + float64(t*0.08)
+		c, sn := float32(math.Cos(a)), float32(math.Sin(a))
+		rl.DrawLine3D(rl.Vector3{X: c * 1.72, Y: y - 0.12, Z: sn * 1.72}, rl.Vector3{X: c * 0.5, Y: 0.02, Z: sn * 0.5}, verdeA(k*0.22))
+	}
+	anillo(rl.Vector3{Y: 0.02}, 0.5, rl.MatrixIdentity(), 48, verdeA(k*0.5), 0, 0)
+	// el holograma: una esfera facetada y un cubo que giran sobre la mesa
+	hy := y + 0.95 + 0.08*float32(math.Sin(float64(t*1.6)))
+	rl.PushMatrix()
+	rl.Translatef(0, hy, 0)
+	rl.Rotatef(t*25, 0, 1, 0)
+	rl.Rotatef(18, 1, 0, 0)
+	rl.DrawSphereWires(rl.Vector3{}, 0.42, 4, 7, verdeA(k*0.75))
+	rl.Rotatef(-t*60, 0.3, 1, 0.2)
+	rl.DrawCubeWires(rl.Vector3{}, 0.36, 0.36, 0.36, verdeA(k*0.6))
+	rl.PopMatrix()
+	rl.DrawLine3D(rl.Vector3{Y: y}, rl.Vector3{Y: hy - 0.42}, verdeA(k*0.5))
+	for i := 0; i < 3; i++ { // ondas que suben del centro
+		f := float32(math.Mod(float64(t*0.5+float32(i)/3), 1))
+		anillo(rl.Vector3{Y: y + f*0.9}, 0.35+f*0.5, rl.MatrixIdentity(), 40, verdeA(k*0.5*(1-f)), 0, 0)
+	}
+	// columnas de datos que suben alrededor de la sala
+	for i := 0; i < 28; i++ {
+		a := float64(i)/28*2*math.Pi + 0.11*float64(i%3)
+		r := float32(5.0 + 0.6*float64(i%4))
+		x, z := float32(math.Cos(a))*r, float32(math.Sin(a))*r
+		vel := 0.6 + 0.35*float32(i%5)
+		for j := 0; j < 5; j++ {
+			f := float32(math.Mod(float64(t*vel*0.25+float32(j)*0.2+float32(i)*0.137), 1))
+			y0 := f * 5.5
+			rl.DrawLine3D(rl.Vector3{X: x, Y: y0, Z: z}, rl.Vector3{X: x, Y: y0 + 0.22, Z: z}, verdeA(k*0.55*(1-f)))
+		}
+	}
+	// un aro en el piso bajo cada asiento
+	for _, en := range e.Ents {
+		if e.mesa[en.M.ID] {
+			c := en.Pos
+			anillo(rl.Vector3{X: c.X, Y: 0.03, Z: c.Z}, 0.55, rl.MatrixRotateY(t*0.4), 40, colorDe(en.M.Color, uint8(k*110)), 4, 0.7)
+			rl.DrawLine3D(rl.Vector3{X: c.X, Y: 0.03, Z: c.Z}, rl.Vector3{X: c.X * 0.6, Y: 0.03, Z: c.Z * 0.6}, verdeA(k*0.25))
+		}
+	}
+	// el asiento de la persona: una silueta holográfica
+	if e.hayAsiento {
+		c := e.asiento
+		brilla := float32(0.45)
+		if e.habla == persona {
+			brilla = 0.75 + 0.25*float32(math.Sin(float64(t*5)))
+		}
+		anillo(rl.Vector3{X: c.X, Y: 0.03, Z: c.Z}, 0.55, rl.MatrixRotateY(-t*0.4), 40, verdeA(k*brilla), 4, 0.7)
+		rl.DrawCylinderWires(rl.Vector3{X: c.X, Y: 0.05, Z: c.Z}, 0.18, 0.32, 1.05, 8, verdeA(k*brilla*0.8))
+		rl.DrawSphereWires(rl.Vector3{X: c.X, Y: 1.38, Z: c.Z}, 0.2, 4, 8, verdeA(k*brilla))
+		rl.DrawLine3D(rl.Vector3{X: c.X, Y: 0.03, Z: c.Z}, rl.Vector3{X: c.X * 0.6, Y: 0.03, Z: c.Z * 0.6}, verdeA(k*0.25))
+	}
 	// quien habla le tira un rayo a la mesa
-	if en := e.Entidad(e.habla); en != nil && !en.oculta {
-		a, b := en.centro(t), rl.Vector3{Y: y + 0.1}
-		n := 18
+	var desde *rl.Vector3
+	col := verdeMatrix
+	if en := e.Entidad(e.habla); en != nil && !en.oculta && e.habla != "" {
+		c := en.centro(t)
+		desde, col = &c, colorDe(en.M.Color, 255)
+	} else if e.habla == persona && e.hayAsiento {
+		c := rl.Vector3{X: e.asiento.X, Y: 1.38, Z: e.asiento.Z}
+		desde = &c
+	}
+	if desde != nil {
+		a, b := *desde, rl.Vector3{Y: hy}
 		prev := a
-		for i := 1; i <= n; i++ {
-			f := float32(i) / float32(n)
+		for i := 1; i <= 22; i++ {
+			f := float32(i) / 22
 			q := rl.Vector3Lerp(a, b, f)
-			if i < n {
-				j := float32(0.07) * float32(math.Sin(float64(f*math.Pi)))
+			if i < 22 {
+				j := float32(0.09) * float32(math.Sin(float64(f*math.Pi)))
 				q = rl.Vector3Add(q, rl.Vector3{X: (rand.Float32() - 0.5) * j * 2, Y: (rand.Float32() - 0.5) * j * 2, Z: (rand.Float32() - 0.5) * j * 2})
 			}
-			c := colorDe(en.M.Color, uint8(k*(150+80*rand.Float32())))
+			c := col
+			c.A = uint8(k * (150 + 100*rand.Float32()))
 			rl.DrawLine3D(prev, q, c)
 			prev = q
 		}

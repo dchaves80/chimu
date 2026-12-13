@@ -202,8 +202,10 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
 		"**Reuniones de equipo:** `chimu reunion [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
-		"es una reunión de equipo abierta, donde los temas se plantean adentro y {persona} habla primero). Chimu le da la palabra a cada "+
-		"uno por turno, incluida {persona}, y todo queda en un acta; vos la abrís y la cerrás con las conclusiones (Chimu te avisa cuándo). "+
+		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
+		"habla primero. Chimu le da la palabra a cada uno por turno y todo queda en un acta; {persona} tiene su propio chat y habla cuando quiera. "+
+		"En la reunión sos **uno más en la mesa**, no un intermediario: hablás en tu turno como cualquiera; al final Chimu te pide las "+
+		"conclusiones (lo que dijo el equipo), porque después repartís los pedidos. "+
 		"Convocá una cuando haya que decidir algo entre varios (cómo se trabaja, cómo se documenta, un diseño), no para tareas de uno solo. "+
 		"**Cuando {persona} te pida una reunión, usá siempre `chimu reunion`: nunca la armes a mano con SendMessage** (sin ese comando no hay "+
 		"mesa, ni panel, ni acta, ni turnos). Si te pide «reunión de equipo» sin más, convocala enseguida sin tema "+
@@ -596,7 +598,7 @@ func (a *App) ejecutar(o orden) string {
 		}
 		return fmt.Sprintf("«%s» left the team (its session is kept).", arg)
 	case "reunion":
-		s, err := a.convocar(o.Args)
+		s, err := a.convocar(o.Quien, o.Args)
 		if err != nil {
 			return "error: " + err.Error()
 		}

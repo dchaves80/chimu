@@ -1,16 +1,25 @@
 package main
 
-// Reuniones de equipo. El orquestador convoca (`chimu reunion "tema"`) y
-// Chimu reparte la palabra por rondas: a cada agente le escribe en su
-// consola que le toca, el agente lee el acta (así escucha a los anteriores)
-// y habla con `chimu decir "…"`, que Chimu agrega al acta y pasa el turno.
-// Con `--a <id>` le hace una pregunta a otro, que contesta enseguida
-// (como mucho 2 repreguntas encadenadas). La persona tiene su turno en el
-// panel MEETING, y el orquestador abre y cierra con las conclusiones.
+// Reuniones de equipo. Las convoca la persona (botón ◉ TEAM MEETING) o un
+// agente (`chimu reunion`); el que convoca habla primero. Chimu reparte la
+// palabra por rondas: a cada agente le escribe en su consola que le toca, el
+// agente lee el acta (así escucha a los demás) y habla con `chimu decir "…"`,
+// que Chimu agrega al acta y pasa el turno. Con `--a <id>` le pregunta algo a
+// otro, que contesta enseguida (como mucho 2 repreguntas encadenadas).
+//
+// El orquestador es uno más en la mesa: no abre ni hace de intermediario;
+// solo escribe las conclusiones al final, porque después reparte los
+// pedidos. La persona tiene su propio chat, siempre abierto: lo que escribe
+// va directo al acta; en su turno, Enter además pasa la palabra.
+//
+// Mientras dura, Chimu cambia a la pantalla de reunión: la sala (la mesa
+// holográfica, con lluvia de datos) a la izquierda y el acta en vivo, como
+// chat, a la derecha. ▤ CONSOLES (o Alt+M) vuelve a las consolas un rato.
 
 import (
 	"fmt"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,7 +40,7 @@ const (
 type turno struct {
 	quien    string
 	ronda    int
-	tipo     string // abrir, ronda, respuesta, cerrar
+	tipo     string // ronda, respuesta, cerrar
 	deQuien  string // quien preguntó (respuesta)
 	pregunta string
 	prof     int
@@ -43,12 +52,14 @@ type turno struct {
 }
 
 type intervencion struct {
-	quien, titulo, texto string
+	quien, etiqueta, texto, para string
+	cuando                       time.Time
 }
 
 type Reunion struct {
 	tema    string
 	abierta bool   // sin tema fijo: los temas salen en la reunión
+	convoca string // quien la convocó: habla primero
 	acta    string // ruta absoluta
 	part    []string
 	rondas  int
@@ -56,10 +67,16 @@ type Reunion struct {
 	actual  *turno
 	dichas  []intervencion
 	entrada string
+	aviso   string
+	avisoT  float32
 	desp    float32
+	inicio  time.Time
+	inicioT float32
 	fin     bool
 	finT    float32
 }
+
+var verdeUI = rl.Color{0, 255, 102, 255}
 
 var reSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -85,13 +102,17 @@ func (c *Config) dirReuniones(proy string) string {
 	return filepath.Join(proy, d)
 }
 
-// convocar arma la reunión: args = tema, [--con a,b] [--rondas N].
-func (a *App) convocar(args []string) (string, error) {
+// convocar arma la reunión. quien: el que convoca (un id del equipo, o la
+// persona). args: [tema…] [--con a,b] [--rondas N].
+func (a *App) convocar(quien string, args []string) (string, error) {
 	if a.casa {
 		return "", fmt.Errorf("meetings happen inside a project: open one first")
 	}
 	if a.reu != nil && !a.reu.fin {
-		return "", fmt.Errorf("there is already a meeting going on («%s»)", a.reu.tema)
+		return "", fmt.Errorf("there is already a meeting going on")
+	}
+	if quien == "" || quien == "david" {
+		quien = persona
 	}
 	var tema []string
 	con, rondas := "", 2
@@ -118,72 +139,71 @@ func (a *App) convocar(args []string) (string, error) {
 	if abierta {
 		t = "Reunión de equipo"
 	}
-	var part []string
+	// participantes: el que convoca primero, después la persona y el equipo
+	var todos []string
 	if con != "" {
 		for _, id := range strings.Split(con, ",") {
-			id = strings.TrimSpace(id)
-			if id == "" || id == "orquestador" {
-				continue
-			}
-			if _, ok := a.terms[id]; !ok && id != persona && id != "david" {
-				return "", fmt.Errorf("«%s» is not on the team", id)
-			}
+			id = strings.TrimSpace(strings.TrimPrefix(id, "@"))
 			if id == "david" {
 				id = persona
 			}
-			part = append(part, id)
+			if id == "" {
+				continue
+			}
+			if _, ok := a.terms[id]; !ok && id != persona {
+				return "", fmt.Errorf("«%s» is not on the team", id)
+			}
+			todos = append(todos, id)
 		}
 	} else {
-		for _, id := range a.orden {
-			if id != "orquestador" {
-				part = append(part, id)
-			}
-		}
+		todos = append(todos, a.orden...)
 	}
-	if !contiene(part, persona) {
-		if abierta { // sin tema: la persona habla primero, para plantear los temas
-			part = append([]string{persona}, part...)
-		} else {
-			part = append(part, persona)
-		}
+	part := []string{quien}
+	if quien != persona {
+		part = append(part, persona)
 	}
-	if _, ok := a.terms["orquestador"]; !ok {
-		return "", fmt.Errorf("the team has no orchestrator to chair the meeting")
+	for _, id := range todos {
+		if !contiene(part, id) {
+			part = append(part, id)
+		}
 	}
 	dir := a.conf.dirReuniones(a.proy)
 	os.MkdirAll(dir, 0o755)
-	acta := filepath.Join(dir, time.Now().Format("2006-01-02")+"-"+slug(t)+".md")
+	hoy := time.Now().Format("2006-01-02")
+	acta := filepath.Join(dir, hoy+"-"+slug(t)+".md")
 	for i := 2; fileExists(acta); i++ {
-		acta = filepath.Join(dir, fmt.Sprintf("%s-%s-%d.md", time.Now().Format("2006-01-02"), slug(t), i))
+		acta = filepath.Join(dir, fmt.Sprintf("%s-%s-%d.md", hoy, slug(t), i))
 	}
-	r := &Reunion{tema: t, abierta: abierta, acta: acta, part: part, rondas: rondas}
+	r := &Reunion{tema: t, abierta: abierta, convoca: quien, acta: acta, part: part, rondas: rondas, inicio: time.Now(), inicioT: a.t}
 	var nombres []string
-	for _, id := range append([]string{"orquestador"}, part...) {
+	for _, id := range part {
 		nombres = append(nombres, a.nombreReu(id))
 	}
 	tit := "Reunión: " + t
 	if abierta {
 		tit = t
 	}
-	cab := fmt.Sprintf("# %s\n\n- Fecha: %s\n- Participan: %s\n- Rondas: %d\n\n",
-		tit, time.Now().Format("2006-01-02 15:04"), strings.Join(nombres, ", "), rondas)
+	cab := fmt.Sprintf("# %s\n\n- Fecha: %s\n- Convocó: %s\n- Participan: %s\n- Rondas: %d\n\n",
+		tit, time.Now().Format("2006-01-02 15:04"), a.nombreReu(quien), strings.Join(nombres, ", "), rondas)
 	if err := os.WriteFile(acta, []byte(cab), 0o644); err != nil {
 		return "", err
 	}
-	r.cola = append(r.cola, &turno{quien: "orquestador", tipo: "abrir"})
 	for n := 1; n <= rondas; n++ {
 		for _, id := range part {
 			r.cola = append(r.cola, &turno{quien: id, ronda: n, tipo: "ronda"})
 		}
 	}
-	r.cola = append(r.cola, &turno{quien: "orquestador", tipo: "cerrar"})
-	a.reu = r
-	a.esc.Mesa(append([]string{"orquestador"}, part...))
-	rel, _ := filepath.Rel(a.proy, acta)
-	if abierta {
-		return fmt.Sprintf("Team meeting started (%d rounds, %d participants). Minutes: %s. You open it (Chimu tells you when): wait for your turn.", rondas, len(part)+1, rel), nil
+	if _, ok := a.terms["orquestador"]; ok {
+		if !contiene(part, "orquestador") {
+			r.part = append(r.part, "orquestador") // escribe las conclusiones: también se sienta
+		}
+		r.cola = append(r.cola, &turno{quien: "orquestador", tipo: "cerrar"})
 	}
-	return fmt.Sprintf("Meeting «%s» started (%d rounds, %d participants). Minutes: %s. You open it: wait for your turn.", t, rondas, len(part)+1, rel), nil
+	a.reu = r
+	a.vistaReu = true
+	a.esc.Mesa(r.part)
+	rel, _ := filepath.Rel(a.proy, acta)
+	return fmt.Sprintf("Meeting started (%d rounds, %d participants). Minutes: %s. Chimu gives each one the floor in turn: wait for yours.", rondas, len(r.part), rel), nil
 }
 
 func contiene(xs []string, x string) bool {
@@ -210,6 +230,13 @@ func (a *App) nombreReu(id string) string {
 	return id
 }
 
+func (a *App) colorReu(id string) rl.Color {
+	if id == persona {
+		return verdeUI
+	}
+	return a.colorRolID(id)
+}
+
 func (a *App) estadoDe(id string) string {
 	a.vig.mu.Lock()
 	defer a.vig.mu.Unlock()
@@ -230,9 +257,6 @@ func (a *App) decir(quien string, args []string) (string, error) {
 	if quien == "" || quien == "david" {
 		quien = persona
 	}
-	if r.actual.quien != quien {
-		return "", fmt.Errorf("it is not your turn: %s has the floor", a.nombreReu(r.actual.quien))
-	}
 	var txt []string
 	para := ""
 	for i := 0; i < len(args); i++ {
@@ -244,54 +268,81 @@ func (a *App) decir(quien string, args []string) (string, error) {
 		txt = append(txt, args[i])
 	}
 	texto := strings.TrimSpace(strings.Join(txt, " "))
-	if texto == "" && quien != persona {
-		return "", fmt.Errorf("say something: chimu decir \"…\" [--a id]")
-	}
 	if para == "david" {
 		para = persona
 	}
-	if para != "" && para != persona && !contiene(r.part, para) && para != "orquestador" {
+	if para != "" && !contiene(r.part, para) {
 		return "", fmt.Errorf("«%s» is not in this meeting", para)
+	}
+	if quien == persona && r.actual.quien != persona { // la persona puede hablar cuando quiera
+		if texto == "" {
+			return "", fmt.Errorf("say something")
+		}
+		a.intervenir(texto, para)
+		return "Noted in the minutes.", nil
+	}
+	if r.actual.quien != quien {
+		return "", fmt.Errorf("it is not your turn: %s has the floor", a.nombreReu(r.actual.quien))
+	}
+	if texto == "" && quien != persona {
+		return "", fmt.Errorf("say something: chimu decir \"…\" [--a id]")
 	}
 	a.anotar(r.actual, texto, para)
 	return "Noted in the minutes. Your turn is over: wait, do nothing else.", nil
 }
 
-// anotar escribe la intervención en el acta y avanza.
-func (a *App) anotar(t *turno, texto, para string) {
+// escribirActa agrega una intervención al acta (archivo y pantalla).
+func (a *App) escribirActa(quien, etiqueta, texto, para string, nivel string) {
 	r := a.reu
-	nom := a.nombreReu(t.quien)
-	var tit string
-	switch t.tipo {
-	case "abrir":
-		tit = nom + " · apertura"
-	case "cerrar":
-		tit = "Conclusiones"
-	case "respuesta":
-		tit = nom + " · responde a " + a.nombreReu(t.deQuien)
-	default:
-		tit = fmt.Sprintf("%s · ronda %d", nom, t.ronda)
+	tit := a.nombreReu(quien)
+	if etiqueta != "" {
+		tit += " · " + etiqueta
 	}
-	if texto == "" {
-		texto = "_(pasa)_"
+	if nivel == "##" {
+		tit = "Conclusiones"
 	}
 	cuerpo := texto
 	if para != "" {
 		cuerpo += "\n\n→ **Pregunta a " + a.nombreReu(para) + "**"
 	}
-	nivel := "###"
-	if t.tipo == "cerrar" {
-		nivel = "##"
-	}
 	if f, err := os.OpenFile(r.acta, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		fmt.Fprintf(f, "%s %s\n\n%s\n\n", nivel, tit, cuerpo)
 		f.Close()
 	}
-	r.dichas = append(r.dichas, intervencion{quien: t.quien, titulo: tit, texto: cuerpo})
+	r.dichas = append(r.dichas, intervencion{quien: quien, etiqueta: etiqueta, texto: texto, para: para, cuando: time.Now()})
 	r.desp = 0
-	if en := a.esc.Entidad(t.quien); en != nil {
+	if en := a.esc.Entidad(quien); en != nil {
 		en.destello = 1
 	}
+}
+
+// intervenir: la persona habla fuera de su turno; va al acta y, si le
+// pregunta a alguien, ese contesta después del turno en curso.
+func (a *App) intervenir(texto, para string) {
+	r := a.reu
+	a.escribirActa(persona, "interviene", texto, para, "###")
+	if para != "" && para != persona {
+		r.cola = append([]*turno{{quien: para, tipo: "respuesta", deQuien: persona, pregunta: texto, prof: 1}}, r.cola...)
+	}
+}
+
+// anotar escribe el turno en curso en el acta y avanza.
+func (a *App) anotar(t *turno, texto, para string) {
+	r := a.reu
+	var etiq string
+	nivel := "###"
+	switch t.tipo {
+	case "cerrar":
+		nivel = "##"
+	case "respuesta":
+		etiq = "responde a " + a.nombreReu(t.deQuien)
+	default:
+		etiq = fmt.Sprintf("ronda %d", t.ronda)
+	}
+	if texto == "" {
+		texto = "_(pasa)_"
+	}
+	a.escribirActa(t.quien, etiq, texto, para, nivel)
 	r.actual = nil
 	if para != "" && para != t.quien && t.prof < maxRepreg && t.tipo != "cerrar" {
 		resp := &turno{quien: para, tipo: "respuesta", deQuien: t.quien, pregunta: texto, prof: t.prof + 1, ronda: t.ronda}
@@ -317,25 +368,26 @@ func (a *App) terminarReunion(nota string) {
 		}
 	}
 	r.fin, r.finT, r.actual, r.cola = true, a.t, nil, nil
-	a.esc.Mesa(nil)
 }
 
-// cortar: el botón END. Primero salta al cierre del orquestador; si ya se
-// está cerrando, termina en el acto.
+// cortar: el botón END. Primero salta a las conclusiones; si ya se están
+// escribiendo (o no hay orquestador), termina en el acto.
 func (a *App) cortar() {
 	r := a.reu
 	if r == nil || r.fin {
 		return
 	}
-	if (r.actual != nil && r.actual.tipo == "cerrar") || (len(r.cola) > 0 && r.cola[0].tipo == "cerrar" && r.actual == nil) {
+	_, hayOrq := a.terms["orquestador"]
+	cerrando := (r.actual != nil && r.actual.tipo == "cerrar") || (r.actual == nil && len(r.cola) > 0 && r.cola[0].tipo == "cerrar")
+	if cerrando || !hayOrq {
 		a.terminarReunion("Reunión terminada por " + perfil.Nombre + ".")
 		return
 	}
 	if f, err := os.OpenFile(r.acta, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintf(f, "_%s cortó la reunión: pasamos al cierre._\n\n", perfil.Nombre)
+		fmt.Fprintf(f, "_%s cortó la reunión: pasamos a las conclusiones._\n\n", perfil.Nombre)
 		f.Close()
 	}
-	if r.actual != nil && r.actual.quien != persona {
+	if r.actual != nil && r.actual.quien != persona && r.actual.dado {
 		if t := a.terms[r.actual.quien]; t != nil && t.viva.Load() {
 			t.enviar(ultraviolet.KeyPressEvent{Code: ultraviolet.KeyEscape})
 		}
@@ -349,7 +401,7 @@ func (a *App) consigna(t *turno) string {
 	r := a.reu
 	rel, _ := filepath.Rel(a.proy, r.acta)
 	var ids []string
-	for _, id := range append([]string{"orquestador"}, r.part...) {
+	for _, id := range r.part {
 		if id == persona {
 			id = "david"
 		}
@@ -357,26 +409,26 @@ func (a *App) consigna(t *turno) string {
 	}
 	como := "Respondé con `chimu decir \"…\"` (con Bash; para varias líneas: `chimu decir <<'EOF'` … `EOF`). Hablá breve, como en una reunión, en {idioma}. " +
 		"Si querés preguntarle algo a alguien, agregá `--a <id>` (" + strings.Join(ids, ", ") + ") y te contesta enseguida. " +
-		"En este turno no hagas otra cosa: ni código ni archivos; lo que haya que hacer sale en las conclusiones."
-	cab := fmt.Sprintf("[Reunión de equipo · «%s»] ", r.tema)
-	if r.abierta {
-		cab = "[Reunión de equipo] "
+		"En este turno no hagas otra cosa: ni código ni archivos ni mensajes; lo que haya que hacer sale en las conclusiones."
+	cab := "[Reunión de equipo] "
+	if !r.abierta {
+		cab = fmt.Sprintf("[Reunión de equipo · «%s»] ", r.tema)
 	}
 	var s string
 	switch {
-	case t.tipo == "abrir" && r.abierta:
-		s = cab + fmt.Sprintf("{persona} convocó una reunión de equipo sin tema fijo: los temas se plantean en la reunión. Abrila vos: saludá y contá en pocas "+
-			"líneas en qué está el equipo (lo hecho, lo que está en curso, lo trabado), para que todos arranquen sabiendo lo mismo. Después habla {persona}. "+
-			"El acta es `%s`. ", rel) + como
-	case t.tipo == "abrir":
-		s = cab + fmt.Sprintf("Convocaste esta reunión y la abrís vos: presentá el tema, el contexto y qué hay que decidir. El acta es `%s`. ", rel) + como
 	case t.tipo == "cerrar":
-		s = cab + fmt.Sprintf("Terminaron las rondas. Releé el acta `%s` y cerrá la reunión con `chimu decir`: qué se decidió, qué quedó abierto y qué pedidos salen (para quién). "+
-			"Después de cerrar, anotá esos pedidos y repartilos como siempre.", rel)
+		s = cab + fmt.Sprintf("Terminaron las rondas. Releé el acta `%s` y escribí las conclusiones con `chimu decir`: qué se decidió, qué quedó abierto y qué pedidos salen (para quién). "+
+			"Sos uno más en la reunión: las conclusiones son lo que dijo el equipo, no tu opinión. Después, anotá esos pedidos y repartilos como siempre.", rel)
 	case t.tipo == "respuesta":
 		s = cab + fmt.Sprintf("%s te pregunta: «%s». Leé el acta `%s` si necesitás contexto y respondé. ", a.nombreReu(t.deQuien), unaLinea(t.pregunta), rel) + como
+	case t.quien == r.convoca && t.ronda == 1 && len(r.dichas) == 0:
+		if r.abierta {
+			s = cab + fmt.Sprintf("Convocaste una reunión de equipo: hablás primero. Planteá lo que quieras tratar. El acta es `%s`. ", rel) + como
+		} else {
+			s = cab + fmt.Sprintf("Convocaste esta reunión y hablás primero: presentá el tema, el contexto y qué hay que decidir. El acta es `%s`. ", rel) + como
+		}
 	default:
-		s = cab + fmt.Sprintf("Ronda %d de %d: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. ", t.ronda, r.rondas, rel) + como
+		s = cab + fmt.Sprintf("Ronda %d de %d: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. Sos uno más en la mesa. ", t.ronda, r.rondas, rel) + como
 	}
 	return personalizar(s)
 }
@@ -388,8 +440,10 @@ func (a *App) pasoReunion() {
 		return
 	}
 	if r.fin {
-		if a.t-r.finT > 8 {
+		if a.t-r.finT > 8 { // la mesa y el acta quedan unos segundos; después, a las consolas
 			a.reu = nil
+			a.vistaReu = false
+			a.esc.Mesa(nil)
 		}
 		a.esc.habla = ""
 		return
@@ -405,7 +459,7 @@ func (a *App) pasoReunion() {
 	t := r.actual
 	a.esc.habla = t.quien
 	if t.quien == persona {
-		return // espera lo que escriba en el panel
+		return // espera lo que escriba en su chat
 	}
 	term := a.terms[t.quien]
 	if term == nil || !term.viva.Load() {
@@ -440,13 +494,52 @@ func (a *App) pasoReunion() {
 	}
 }
 
-// ---------- el panel MEETING ----------
+// ---------- el chat de la persona ----------
 
-// reunionTeclado: en el turno de la persona, lo que escribe va al panel.
-// Devuelve true si se quedó con el teclado.
-func (a *App) reunionTeclado() bool {
+// enviarChat: Enter en el chat. En su turno habla (vacío = pasa); fuera de
+// su turno interviene (vacío no hace nada). "@id texto" le pregunta a id.
+func (a *App) enviarChat() {
 	r := a.reu
-	if r == nil || r.fin || r.actual == nil || r.actual.quien != persona {
+	if r == nil || r.fin {
+		return
+	}
+	txt, para := strings.TrimSpace(r.entrada), ""
+	if strings.HasPrefix(txt, "@") {
+		if sp := strings.IndexAny(txt, " ,:"); sp > 1 {
+			p := strings.ToLower(txt[1:sp])
+			if p == "david" {
+				p = persona
+			}
+			if contiene(r.part, p) && p != persona {
+				para, txt = p, strings.TrimSpace(txt[sp+1:])
+			} else {
+				r.aviso, r.avisoT = "@"+p+" is not in this meeting", a.t
+				return
+			}
+		}
+	}
+	miTurno := r.actual != nil && r.actual.quien == persona
+	if !miTurno && txt == "" {
+		return
+	}
+	r.entrada = ""
+	if miTurno {
+		a.anotar(r.actual, txt, para)
+	} else {
+		a.intervenir(txt, para)
+	}
+}
+
+// teclearChat: lo que se escribe va al chat. Devuelve true si se quedó con
+// el teclado (en la pantalla de reunión, siempre; con las consolas a la
+// vista, solo en el turno de la persona).
+func (a *App) teclearChat() bool {
+	r := a.reu
+	if r == nil || r.fin {
+		return false
+	}
+	miTurno := r.actual != nil && r.actual.quien == persona
+	if !a.vistaReu && !miTurno {
 		return false
 	}
 	for {
@@ -461,119 +554,284 @@ func (a *App) reunionTeclado() bool {
 		r.entrada = string(rs[:len(rs)-1])
 	}
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
-	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
-	if ctrl && shift && rl.IsKeyPressed(rl.KeyV) {
+	if ctrl && rl.IsKeyPressed(rl.KeyU) {
+		r.entrada = ""
+	}
+	if ctrl && rl.IsKeyPressed(rl.KeyV) {
 		r.entrada += strings.ReplaceAll(rl.GetClipboardText(), "\n", " ")
 	}
 	if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
-		txt, para := strings.TrimSpace(r.entrada), ""
-		if strings.HasPrefix(txt, "@") {
-			sp := strings.IndexAny(txt, " ,:")
-			if sp > 1 {
-				para, txt = strings.ToLower(txt[1:sp]), strings.TrimSpace(txt[sp+1:])
-			}
-			if para != "orquestador" && !contiene(r.part, para) {
-				para = ""
-			}
-		}
-		r.entrada = ""
-		a.anotar(r.actual, txt, para)
+		a.enviarChat()
 	}
 	return true
 }
 
-func (a *App) panelReunion(rr rl.Rectangle) {
-	r := a.reu
-	ambar := rl.Color{255, 196, 0, 255}
-	titulo := "MEETING // " + mayus(r.tema)
-	if r.abierta {
-		titulo = "TEAM MEETING"
-	}
-	in := panel(a.fUI, rr.X, rr.Y, rr.Width, rr.Height, titulo, ambar, a.t)
-	f := a.fUIc
-	lh := float32(f.Tam) + 6
+// ---------- la pantalla de reunión ----------
 
-	// estado y botón END
-	var est string
-	col := textoUI
-	switch {
-	case r.fin:
-		est, col = "MEETING ENDED · MINUTES SAVED", tenue
-	case r.actual == nil:
-		est = "…"
-	case r.actual.quien == persona:
-		est, col = "▶ YOUR TURN · TYPE AND PRESS ENTER (EMPTY = PASS · @ID ASKS SOMEONE)", ambar
-	default:
-		rondaTxt := ""
-		switch r.actual.tipo {
-		case "abrir":
-			rondaTxt = "OPENING"
-		case "cerrar":
-			rondaTxt = "CLOSING"
-		case "respuesta":
-			rondaTxt = "ANSWERING " + mayus(a.nombreReu(r.actual.deQuien))
-		default:
-			rondaTxt = fmt.Sprintf("ROUND %d/%d", r.actual.ronda, r.rondas)
+// lluvia de datos (estilo matrix) sobre la sala
+type gota struct {
+	x, y, vel float32
+	largo     int
+	letras    []rune
+}
+
+var runasMatrix = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789チーム")
+
+func (a *App) lluvia(r rl.Rectangle, f *Fuente, gotas *[]gota, dt, fuerza float32) {
+	paso := float32(f.Tam) + 2
+	cols := int(r.Width / (paso * 0.9))
+	if len(*gotas) != cols {
+		*gotas = make([]gota, cols)
+		for i := range *gotas {
+			(*gotas)[i] = nuevaGota(float32(i)*paso*0.9, r.Height, true)
 		}
-		quien := mayus(a.nombreReu(r.actual.quien))
-		if !r.actual.dado {
-			est = rondaTxt + " · WAITING FOR " + quien + " TO BE FREE"
-		} else {
-			est = rondaTxt + " · SPEAKING: " + quien
-		}
-		col = a.colorRolID(r.actual.quien)
 	}
-	f.Texto(est, in.X+6, in.Y+2, col)
-	if !r.fin {
-		b := "■ END"
-		if r.actual != nil && r.actual.tipo == "cerrar" {
-			b = "■ END NOW"
+	rl.BeginScissorMode(int32(r.X), int32(r.Y), int32(r.Width), int32(r.Height))
+	rl.BeginBlendMode(rl.BlendAdditive)
+	for i := range *gotas {
+		g := &(*gotas)[i]
+		g.y += g.vel * dt
+		if rand.Float32() < 0.04 {
+			g.letras[rand.Intn(len(g.letras))] = runasMatrix[rand.Intn(len(runasMatrix))]
 		}
-		bw := f.Medir(b) + 20
-		br := rl.Rectangle{X: in.X + in.Width - bw, Y: in.Y - 2, Width: bw, Height: lh + 4}
-		chaflan(br.X, br.Y, br.Width, br.Height, 5, rl.Color{50, 0, 14, 255}, rojoNeon)
-		f.Texto(b, br.X+10, br.Y+3, rojoNeon)
-		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) && rl.CheckCollisionPointRec(rl.GetMousePosition(), br) {
+		for j := 0; j < g.largo; j++ {
+			y := g.y - float32(j)*paso
+			if y < -paso || y > r.Height {
+				continue
+			}
+			al := (1 - float32(j)/float32(g.largo)) * fuerza
+			c := rl.Color{0, 255, 102, uint8(clamp01(al*0.55) * 255)}
+			if j == 0 {
+				c = rl.Color{190, 255, 210, uint8(clamp01(fuerza*0.9) * 255)}
+			}
+			f.Letra(g.letras[j%len(g.letras)], r.X+g.x, r.Y+y, c)
+		}
+		if g.y-float32(g.largo)*paso > r.Height {
+			*g = nuevaGota(g.x, r.Height, false)
+		}
+	}
+	rl.EndBlendMode()
+	rl.EndScissorMode()
+}
+
+func nuevaGota(x, alto float32, inicio bool) gota {
+	g := gota{x: x, vel: 60 + rand.Float32()*160, largo: 6 + rand.Intn(18)}
+	if inicio {
+		g.y = rand.Float32() * alto
+	} else {
+		g.y = -rand.Float32() * alto * 0.5
+	}
+	for i := 0; i < g.largo; i++ {
+		g.letras = append(g.letras, runasMatrix[rand.Intn(len(runasMatrix))])
+	}
+	return g
+}
+
+// cuadroReunion dibuja la pantalla de reunión (entre la barra y el pie).
+func (a *App) cuadroReunion(W, H, top, pie float32) {
+	r := a.reu
+	dt := rl.GetFrameTime()
+	m := float32(14)
+	// la franja de la reunión: estado, agenda y botones
+	fy := top + 8
+	fh := float32(46)
+	a.franjaReunion(rl.Rectangle{X: m, Y: fy, Width: W - 2*m, Height: fh})
+	cuerpoY := fy + fh + 10
+	cuerpoH := H - pie - cuerpoY - m
+	izq := float32(math.Floor(float64(W * 0.55)))
+	sala := rl.Rectangle{X: m, Y: cuerpoY, Width: izq - m, Height: cuerpoH}
+	acta := rl.Rectangle{X: izq + m, Y: cuerpoY, Width: W - izq - 2*m, Height: cuerpoH}
+
+	// la sala
+	in := panel(a.fUI, sala.X, sala.Y, sala.Width, sala.Height, "MEETING ROOM // "+mayus(a.conf.Titulo), verdeUI, a.t)
+	tex := a.esc.Dibujar(int32(in.Width), int32(in.Height+10), "", a.fUI, a.fUIc)
+	rl.DrawTexturePro(tex, rl.Rectangle{Width: float32(tex.Width), Height: -float32(tex.Height)},
+		rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}, rl.Vector2{}, 0, rl.White)
+	a.areaEsc = rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}
+	a.lluvia(a.areaEsc, a.fUIc, &a.gotas, dt, 0.5)
+	if !r.fin {
+		s := "● LIVE"
+		c := rl.Color{255, 40, 80, uint8(160 + 95*math.Sin(float64(a.t*4)))}
+		a.fUI.Texto(s, in.X+in.Width-a.fUI.Medir(s)-12, in.Y+6, c)
+	}
+
+	// el acta, como chat
+	a.panelActa(acta)
+
+	// la entrada a la reunión: una lluvia de datos que se disuelve
+	if e := a.t - r.inicioT; e < 1.8 {
+		k := 1 - e/1.8
+		rl.DrawRectangle(0, int32(top), int32(W), int32(H-top), rl.Color{0, 8, 3, uint8(k * 235)})
+		a.lluvia(rl.Rectangle{X: 0, Y: top, Width: W, Height: H - top}, a.fUIc, &a.gotasEntrada, dt*2, k*1.6)
+		s := "◉ ENTERING TEAM MEETING"
+		a.fTit.Texto(s, W/2-a.fTit.Medir(s)/2, H/2-20, rl.Color{190, 255, 210, uint8(k * 255)})
+	}
+}
+
+// franjaReunion: "◉ IN SESSION", el reloj, la agenda de turnos y botones.
+func (a *App) franjaReunion(rr rl.Rectangle) {
+	r := a.reu
+	chaflan(rr.X, rr.Y, rr.Width, rr.Height, 10, rl.Color{0, 22, 10, 255}, verdeUI)
+	x := rr.X + 16
+	y := rr.Y + rr.Height/2 - float32(a.fUI.Tam)/2 - 2
+	pulso := uint8(150 + 105*math.Sin(float64(a.t*3)))
+	est := "◉ IN SESSION"
+	if r.fin {
+		est, pulso = "◼ ADJOURNED", 200
+	}
+	x += a.fUI.Texto(est, x, y, rl.Color{0, 255, 102, pulso}) + 18
+	d := time.Since(r.inicio).Round(time.Second)
+	x += a.fUI.Texto(fmt.Sprintf("%02d:%02d", int(d.Minutes()), int(d.Seconds())%60), x, y, textoUI) + 18
+	x += a.fUI.Texto(mayus(r.tema), x, y, verdeUI) + 24
+
+	// botones a la derecha
+	bx := rr.X + rr.Width - 12
+	boton := func(s string, borde rl.Color) bool {
+		w := a.fUI.Medir(s) + 24
+		bx -= w
+		b := rl.Rectangle{X: bx, Y: rr.Y + 8, Width: w, Height: rr.Height - 16}
+		enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), b)
+		fondo := rl.Color{borde.R / 6, borde.G / 6, borde.B / 6, 255}
+		if enc {
+			fondo = rl.Color{borde.R / 3, borde.G / 3, borde.B / 3, 255}
+		}
+		chaflan(b.X, b.Y, b.Width, b.Height, 6, fondo, borde)
+		a.fUI.Texto(s, b.X+12, b.Y+b.Height/2-float32(a.fUI.Tam)/2-2, borde)
+		bx -= 10
+		return enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft)
+	}
+	if !r.fin {
+		fin := "■ END"
+		if r.actual != nil && r.actual.tipo == "cerrar" {
+			fin = "■ END NOW"
+		}
+		if boton(fin, rojoNeon) {
 			a.cortar()
 		}
 	}
+	if boton("▤ CONSOLES  ALT+M", cianNeon) {
+		a.vistaReu = false
+	}
 
-	// el acta, pegada abajo (lo último a la vista); la rueda sube
-	top := in.Y + lh + 10
-	bottom := in.Y + in.Height
-	if r.actual != nil && r.actual.quien == persona {
-		bottom -= lh + 18
+	// la agenda: quién ya habló, quién tiene la palabra y quién sigue
+	type ficha struct {
+		id, s string
+		est   int // 0 hecho, 1 ahora, 2 sigue
 	}
-	var lineas []struct {
-		s string
-		c rl.Color
-	}
-	for _, d := range r.dichas {
-		lineas = append(lineas, struct {
-			s string
-			c rl.Color
-		}{"▸ " + mayus(d.titulo), a.colorRolID(d.quien)})
-		for _, l := range acomodar(f, d.texto, in.Width-16) {
-			lineas = append(lineas, struct {
-				s string
-				c rl.Color
-			}{l, textoUI})
+	var fichas []ficha
+	if n := len(r.dichas); n > 0 {
+		for _, d := range r.dichas[max(0, n-2):] {
+			fichas = append(fichas, ficha{d.quien, "✓ " + mayus(a.nombreReu(d.quien)), 0})
 		}
-		lineas = append(lineas, struct {
-			s string
-			c rl.Color
-		}{"", textoUI})
 	}
-	if len(r.dichas) == 0 {
-		lineas = append(lineas, struct {
-			s string
-			c rl.Color
-		}{"The orchestrator is opening the meeting…", tenue})
+	if r.actual != nil {
+		fichas = append(fichas, ficha{r.actual.quien, "▶ " + mayus(a.nombreReu(r.actual.quien)), 1})
+	}
+	for _, t := range r.cola {
+		s := mayus(a.nombreReu(t.quien))
+		if t.tipo == "cerrar" {
+			s = "CONCLUSIONS"
+		}
+		fichas = append(fichas, ficha{t.quien, s, 2})
+	}
+	f := a.fUIc
+	for _, fi := range fichas {
+		w := f.Medir(fi.s) + 18
+		if x+w > bx-10 {
+			f.Texto("…", x, y+2, tenue)
+			break
+		}
+		col := a.colorReu(fi.id)
+		fondo, borde, txt := rl.Color{0, 0, 0, 0}, rl.Color{col.R, col.G, col.B, 90}, rl.Color{col.R, col.G, col.B, 150}
+		switch fi.est {
+		case 0:
+			borde, txt = rl.Color{col.R, col.G, col.B, 50}, rl.Color{col.R, col.G, col.B, 90}
+		case 1:
+			fondo = rl.Color{col.R / 4, col.G / 4, col.B / 4, 255}
+			borde = rl.Color{col.R, col.G, col.B, pulso}
+			txt = col
+		}
+		chaflan(x, rr.Y+10, w, rr.Height-20, 5, fondo, borde)
+		f.Texto(fi.s, x+9, rr.Y+rr.Height/2-float32(f.Tam)/2-1, txt)
+		x += w + 6
+	}
+}
+
+// panelActa: el acta en vivo como chat, y el chat de la persona abajo.
+func (a *App) panelActa(rr rl.Rectangle) {
+	r := a.reu
+	in := panel(a.fUI, rr.X, rr.Y, rr.Width, rr.Height, "MINUTES // LIVE", verdeUI, a.t)
+	f := a.fUIc
+	lh := float32(f.Tam) + 7
+	miTurno := r.actual != nil && r.actual.quien == persona && !r.fin
+
+	altoEntrada := lh*2 + 26
+	ey := in.Y + in.Height - altoEntrada
+	bottom := ey - 10
+
+	// las intervenciones, pegadas abajo (lo último a la vista)
+	type bloque struct {
+		quien, cab, hora string
+		lineas           []string
+		ancho, alto      float32
+		derecha, cierre  bool
+	}
+	anchoMax := in.Width * 0.84
+	var bloques []bloque
+	alto := float32(0)
+	for _, d := range r.dichas {
+		b := bloque{quien: d.quien, hora: d.cuando.Format("15:04")}
+		b.cab = mayus(a.nombreReu(d.quien))
+		if d.etiqueta != "" {
+			b.cab += " · " + mayus(d.etiqueta)
+		}
+		if d.quien == "orquestador" && d.etiqueta == "" { // las conclusiones
+			b.cab, b.cierre = "◆ CONCLUSIONS · "+mayus(a.nombreReu(d.quien)), true
+		}
+		b.derecha = d.quien == persona
+		ancho := anchoMax
+		if b.cierre {
+			ancho = in.Width - 8
+		}
+		texto := d.texto
+		if strings.HasPrefix(texto, "_(") && strings.HasSuffix(texto, ")_") { // las notas de Chimu, sin el formato
+			texto = strings.Trim(texto, "_")
+		}
+		if d.para != "" {
+			texto += "\n→ @" + mayus(a.nombreReu(d.para))
+		}
+		b.lineas = acomodar(f, texto, ancho-28)
+		b.ancho = ancho
+		b.alto = lh*float32(len(b.lineas)+1) + 18
+		bloques = append(bloques, b)
+		alto += b.alto + 10
+	}
+	// quién está hablando ahora
+	estado := ""
+	var estCol rl.Color
+	switch {
+	case r.fin:
+		rel, _ := filepath.Rel(a.proy, r.acta)
+		estado, estCol = "◼ MEETING ADJOURNED · MINUTES SAVED IN "+rel, tenue
+	case r.actual != nil && r.actual.quien != persona:
+		puntos := strings.Repeat("·", 1+int(a.t*3)%3)
+		nom := mayus(a.nombreReu(r.actual.quien))
+		if r.actual.dado {
+			estado = "● " + nom + " IS SPEAKING " + puntos
+		} else {
+			estado = "◌ WAITING FOR " + nom + " TO FINISH WHAT THEY ARE DOING " + puntos
+		}
+		estCol = a.colorReu(r.actual.quien)
+	case miTurno:
+		estado, estCol = "▶ THE FLOOR IS YOURS", verdeUI
+	}
+	if estado != "" {
+		alto += lh + 8
 	}
 	if rl.CheckCollisionPointRec(rl.GetMousePosition(), in) {
 		r.desp += rl.GetMouseWheelMove() * lh * 3
 	}
-	alto := float32(len(lineas)) * lh
+	top := in.Y + 4
 	maxD := float32(math.Max(0, float64(alto-(bottom-top))))
 	r.desp = float32(clampF(float64(r.desp), 0, float64(maxD)))
 	y := bottom - alto + r.desp
@@ -581,26 +839,104 @@ func (a *App) panelReunion(rr rl.Rectangle) {
 		y = top
 	}
 	rl.BeginScissorMode(int32(in.X), int32(top), int32(in.Width), int32(bottom-top))
-	for _, l := range lineas {
-		if y+lh > top && y < bottom {
-			f.Texto(l.s, in.X+8, y, l.c)
+	if len(bloques) == 0 && !r.fin {
+		s := "The meeting is starting. Everything said here goes to the minutes."
+		f.Texto(s, in.X+in.Width/2-f.Medir(s)/2, top+20, tenue)
+		y += lh + 30
+	}
+	for _, b := range bloques {
+		col := a.colorReu(b.quien)
+		x := in.X + 4
+		if b.derecha {
+			x = in.X + in.Width - b.ancho - 4
 		}
-		y += lh
+		if y+b.alto > top && y < bottom {
+			fondo := rl.Color{col.R / 9, col.G / 9, col.B / 9, 255}
+			borde := rl.Color{col.R, col.G, col.B, 120}
+			if b.cierre {
+				fondo, borde = rl.Color{0, 30, 14, 255}, verdeUI
+			}
+			chaflan(x, y, b.ancho, b.alto, 8, fondo, borde)
+			rl.DrawRectangle(int32(x), int32(y+6), 3, int32(b.alto-12), col)
+			f.Texto(b.cab, x+14, y+8, col)
+			f.Texto(b.hora, x+b.ancho-f.Medir(b.hora)-12, y+8, tenue)
+			for i, l := range b.lineas {
+				c := textoUI
+				if strings.HasPrefix(l, "→ @") {
+					c = col
+				}
+				f.Texto(l, x+14, y+8+lh*float32(i+1), c)
+			}
+		}
+		y += b.alto + 10
+	}
+	if estado != "" {
+		f.Texto(estado, in.X+8, y+4, estCol)
 	}
 	rl.EndScissorMode()
 
-	// la entrada de la persona
-	if r.actual != nil && r.actual.quien == persona {
-		ey := in.Y + in.Height - lh - 10
-		chaflan(in.X, ey, in.Width, lh+10, 5, rl.Color{30, 22, 0, 255}, ambar)
-		cur := ""
-		if int(a.t*2)%2 == 0 {
-			cur = "▌"
-		}
-		s := "❯ " + r.entrada + cur
-		for f.Medir(s) > in.Width-20 && len([]rune(s)) > 4 {
-			s = "…" + string([]rune(s)[2:])
-		}
-		f.Texto(s, in.X+10, ey+4, textoUI)
+	// el chat de la persona
+	borde := rl.Color{0, 255, 102, 110}
+	fondo := rl.Color{0, 16, 8, 255}
+	if miTurno {
+		borde = rl.Color{0, 255, 102, uint8(170 + 85*math.Sin(float64(a.t*4)))}
+		fondo = rl.Color{0, 34, 16, 255}
 	}
+	chaflan(in.X, ey, in.Width, altoEntrada, 8, fondo, borde)
+	ayuda := "WRITE ANYTIME: IT GOES STRAIGHT TO THE MINUTES · @ID ASKS SOMEONE · ENTER SENDS"
+	if miTurno {
+		ayuda = "YOUR TURN: ENTER SPEAKS (EMPTY = PASS) · @ID ASKS SOMEONE"
+	}
+	if r.fin {
+		ayuda = "THE MEETING IS OVER"
+	}
+	if r.aviso != "" && a.t-r.avisoT < 4 {
+		ayuda = "⚠ " + mayus(r.aviso)
+	}
+	colAyuda := tenue
+	if miTurno {
+		colAyuda = verdeUI
+	}
+	f.Texto(ayuda, in.X+14, ey+8, colAyuda)
+	cur := ""
+	if int(a.t*2)%2 == 0 && !r.fin {
+		cur = "▌"
+	}
+	s := "❯ " + r.entrada + cur
+	for f.Medir(s) > in.Width-30 && len([]rune(s)) > 4 {
+		s = "…" + string([]rune(s)[3:])
+	}
+	f.Texto(s, in.X+14, ey+8+lh+4, textoUI)
+}
+
+// botonReunion: en la barra, convoca una reunión de equipo (o vuelve a ella).
+func (a *App) botonReunion(x, y float32) float32 {
+	s := "◉ TEAM MEETING"
+	volver := a.reu != nil && !a.vistaReu
+	if volver {
+		s = "◉ BACK TO MEETING"
+	} else if a.reu != nil {
+		s = "◉ IN MEETING"
+	}
+	w := a.fUI.Medir(s) + 24
+	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}
+	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), b)
+	fondo := rl.Color{0, 30, 14, 230}
+	if enc {
+		fondo = rl.Color{0, 70, 30, 240}
+	}
+	borde := verdeUI
+	if volver {
+		borde.A = uint8(150 + 105*math.Sin(float64(a.t*4)))
+	}
+	chaflan(b.X, b.Y, b.Width, b.Height, 6, fondo, borde)
+	a.fUI.Texto(s, b.X+12, b.Y+5, verdeUI)
+	if enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+		if a.reu != nil {
+			a.vistaReu = true
+		} else if _, err := a.convocar(persona, nil); err != nil {
+			a.aviso, a.avisoHasta = err.Error(), a.t+6
+		}
+	}
+	return w
 }

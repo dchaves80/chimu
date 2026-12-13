@@ -50,16 +50,19 @@ type App struct {
 	orqFuera   float32 // segundos que el orquestador lleva cerrado afuera
 	t          float32
 	// Chimu: la casa, los proyectos y las órdenes
-	casa       bool
-	proyectos  []InfoProyecto
-	proyListos float32
-	proyDesp   float32
-	cambio     *cambioPendiente
-	ordenes    chan orden
-	socket     net.Listener
-	reu        *Reunion
-	aviso      string
-	avisoHasta float32
+	casa         bool
+	proyectos    []InfoProyecto
+	proyListos   float32
+	proyDesp     float32
+	cambio       *cambioPendiente
+	ordenes      chan orden
+	socket       net.Listener
+	reu          *Reunion
+	vistaReu     bool   // la pantalla de reunión (si no, las consolas)
+	gotas        []gota // lluvia de datos de la sala
+	gotasEntrada []gota
+	aviso        string
+	avisoHasta   float32
 }
 
 func valor(args []string, flag string) string {
@@ -108,6 +111,7 @@ func main() {
 		proy = p
 	}
 	prueba := tiene(args, "--autoprueba")
+	foto := valor(args, "--foto-reunion")
 
 	a := &App{terms: map[string]*Terminal{}, areaTerm: map[string]rl.Rectangle{}, ordenes: make(chan orden, 8)}
 	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagMsaa4xHint | rl.FlagVsyncHint | rl.FlagWindowHighdpi)
@@ -148,6 +152,9 @@ func main() {
 		a.cuadro()
 		cuadros++
 		if prueba && a.autoprueba(time.Since(inicio), cuadros) {
+			break
+		}
+		if foto != "" && a.fotoReunion(time.Since(inicio), foto) {
 			break
 		}
 	}
@@ -231,11 +238,30 @@ func (a *App) cuadro() {
 	areaPed := rl.Rectangle{X: m, Y: restoY + restoH*0.58 + m/2, Width: izq - m, Height: restoH*0.42 - m/2}
 	areaDer := rl.Rectangle{X: izq + m, Y: top + m, Width: W - izq - 2*m, Height: altoCuerpo - m*2}
 
-	a.entrada(areaDer)
+	enReunion := a.reu != nil && a.vistaReu
+	if enReunion {
+		a.entradaReunion()
+	} else {
+		a.entrada(areaDer)
+	}
 
 	rl.BeginDrawing()
 	fondo(int32(W), int32(H), a.t)
 	a.barraSuperior(W, top, evs)
+	if enReunion {
+		a.cuadroReunion(W, H, top, pie)
+		a.pie(W, H, pie, git)
+		if a.aviso != "" && a.t < a.avisoHasta {
+			w := a.fUI.Medir(a.aviso) + 40
+			chaflan(W/2-w/2, top+20, w, 40, 8, rl.Color{40, 0, 12, 240}, rojoNeon)
+			a.fUI.Texto(a.aviso, W/2-w/2+20, top+30, textoUI)
+		}
+		if a.opcAbierta {
+			a.panelOpciones(W, H)
+		}
+		rl.EndDrawing()
+		return
+	}
 
 	// escena
 	tituloNucleo := "CORE // " + mayus(a.conf.Titulo)
@@ -250,8 +276,6 @@ func (a *App) cuadro() {
 
 	if a.casa {
 		a.panelProyectos(areaResto)
-	} else if a.reu != nil {
-		a.panelReunion(areaResto)
 	} else {
 		a.senales(areaSen, evs)
 		a.pedidos(areaPed, peds)
@@ -285,7 +309,8 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 		a.fUI.Texto("//  HOME", x, 19, textoUI)
 	} else {
 		x += a.botonCasa(x, 11) + 16
-		a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI)
+		x += a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI) + 24
+		a.botonReunion(x, 11)
 	}
 	// contadores
 	trab, linea := 0, 0
@@ -562,6 +587,37 @@ func pulsada(k int32) bool {
 	return true
 }
 
+// entradaReunion: en la pantalla de reunión, el teclado es del chat.
+func (a *App) entradaReunion() {
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+	if rl.IsKeyPressed(rl.KeyF11) {
+		rl.ToggleBorderlessWindowed()
+	}
+	if alt && rl.IsKeyPressed(rl.KeyO) {
+		a.opcAbierta = !a.opcAbierta
+	}
+	if a.opcAbierta {
+		if rl.IsKeyPressed(rl.KeyEscape) {
+			a.opcAbierta = false
+		}
+		for rl.GetCharPressed() != 0 {
+		}
+		return
+	}
+	if alt {
+		if rl.IsKeyPressed(rl.KeyM) {
+			a.vistaReu = false
+		}
+		for rl.GetCharPressed() != 0 {
+		}
+		return
+	}
+	if !a.teclearChat() {
+		for rl.GetCharPressed() != 0 {
+		}
+	}
+}
+
 func (a *App) entrada(areaDer rl.Rectangle) {
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
 	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
@@ -593,7 +649,10 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 			a.mosaico = !a.mosaico
 		}
 	}
-	if a.reunionTeclado() { // turno de la persona en la reunión: el teclado va al panel
+	if a.reu != nil && alt && rl.IsKeyPressed(rl.KeyM) {
+		a.vistaReu = true
+	}
+	if a.teclearChat() { // turno de la persona en la reunión: el teclado va a su chat
 		return
 	}
 	// el texto (se descarta si hay Alt o Ctrl: son atajos)

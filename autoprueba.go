@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"strings"
@@ -68,4 +69,49 @@ func (a *App) autoprueba(d time.Duration, cuadros int) bool {
 		rl.UnloadImage(bar)
 	}
 	return true
+}
+
+// --foto-reunion <archivo.png>: convoca una reunión de equipo (como la
+// persona), contesta su turno sola y guarda una foto de la ventana de Chimu
+// (solo la app, no el escritorio) a los 13 s. Para probar con agentes falsos.
+var (
+	fotoPaso      int
+	fotoIntervino bool
+)
+
+func (a *App) fotoReunion(d time.Duration, dst string) bool {
+	switch {
+	case fotoPaso == 0 && d > time.Second:
+		if _, err := a.convocar(persona, nil); err != nil {
+			fmt.Println("FOTO error:", err)
+			return true
+		}
+		fotoPaso = 1
+	case fotoPaso >= 1 && a.reu != nil && a.reu.actual != nil && a.reu.actual.quien == persona:
+		if fotoPaso == 1 {
+			a.reu.entrada = "Quiero que hablemos de cómo documentamos el proyecto y de quién revisa qué."
+		} else {
+			a.reu.entrada = ""
+		}
+		a.enviarChat()
+		fotoPaso++
+	case !fotoIntervino && d > 5*time.Second && a.reu != nil && a.reu.actual != nil && a.reu.actual.quien != persona:
+		a.reu.entrada = "@artista ¿llegás con los modelos para el viernes?"
+		a.enviarChat()
+		fotoIntervino = true
+	case d > time.Duration(segFoto())*time.Second:
+		img := rl.LoadImageFromScreen()
+		rl.ExportImage(*img, dst)
+		rl.UnloadImage(img)
+		fmt.Println("FOTO guardada:", dst)
+		return true
+	}
+	return false
+}
+
+func segFoto() int {
+	if n, err := strconv.Atoi(os.Getenv("CHIMU_FOTO_SEG")); err == nil {
+		return n
+	}
+	return 13
 }
