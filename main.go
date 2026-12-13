@@ -589,7 +589,7 @@ func pulsada(k int32) bool {
 
 // entradaReunion: en la pantalla de reunión, el teclado es del chat.
 func (a *App) entradaReunion() {
-	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) // solo el Alt izquierdo: AltGr (derecho) escribe @, #, [, ] según el teclado
 	if rl.IsKeyPressed(rl.KeyF11) {
 		rl.ToggleBorderlessWindowed()
 	}
@@ -621,7 +621,7 @@ func (a *App) entradaReunion() {
 func (a *App) entrada(areaDer rl.Rectangle) {
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
 	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
-	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) // solo el Alt izquierdo: AltGr (derecho) escribe @, #, [, ] según el teclado
 	t := a.termFoco()
 
 	// atajos de la app
