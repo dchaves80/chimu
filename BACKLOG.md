@@ -13,3 +13,6 @@ Ideas para Chimu, sin orden de compromiso. Se charlan antes de construirlas.
 
 ## La más espectacular
 6. **Voz en las reuniones.** La persona habla con el micrófono en vez de escribir, y cada agente contesta con su propia voz mientras su entidad late al hablar.
+
+## Arreglos
+7. **Orquestador heredado de otra carpeta.** Un proyecto que viene del `cuadrilla` de tmux puede tener guardado como orquestador una sesión de otra carpeta (la de quien lo orquestaba antes). Al abrirlo, Chimu debería avisarlo y ofrecer crearle un orquestador propio.
