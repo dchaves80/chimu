@@ -46,6 +46,32 @@ type Boton struct {
 	Final  string `json:"final,omitempty"`
 }
 
+// Adjunto: un archivo para mirar o escuchar. En el manifiesto va como texto
+// ("ahora.ogg") o, para un sonido que se repite, {"archivo": "ahora.ogg", "bucle": true}.
+type Adjunto struct {
+	Archivo string `json:"archivo"`
+	Bucle   bool   `json:"bucle,omitempty"`
+}
+
+func (j *Adjunto) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*j = Adjunto{Archivo: s}
+		return nil
+	}
+	type crudo Adjunto
+	return json.Unmarshal(b, (*crudo)(j))
+}
+
+// MarshalJSON: sin bucle se guarda como texto, igual que antes.
+func (j Adjunto) MarshalJSON() ([]byte, error) {
+	if !j.Bucle {
+		return json.Marshal(j.Archivo)
+	}
+	type crudo Adjunto
+	return json.Marshal(crudo(j))
+}
+
 type Opcion struct {
 	Letra      string   `json:"letra"`
 	Nombre     string   `json:"nombre"`
@@ -57,15 +83,15 @@ type Opcion struct {
 }
 
 type Grupo struct {
-	Clave    string   `json:"clave"`
-	Titulo   string   `json:"titulo,omitempty"`
-	Que      string   `json:"que,omitempty"`
-	Lamina   string   `json:"lamina,omitempty"`
-	Adjuntos []string `json:"adjuntos,omitempty"` // para mirar o escuchar, sin elegir
-	Botones  []Boton  `json:"botones,omitempty"`
-	Opciones []Opcion `json:"opciones,omitempty"`
-	Libre    bool     `json:"libre,omitempty"`    // se contesta escribiendo
-	SinOtra  bool     `json:"sin_otra,omitempty"` // sin «ninguna, otra vuelta»
+	Clave    string    `json:"clave"`
+	Titulo   string    `json:"titulo,omitempty"`
+	Que      string    `json:"que,omitempty"`
+	Lamina   string    `json:"lamina,omitempty"`
+	Adjuntos []Adjunto `json:"adjuntos,omitempty"` // para mirar o escuchar, sin elegir
+	Botones  []Boton   `json:"botones,omitempty"`
+	Opciones []Opcion  `json:"opciones,omitempty"`
+	Libre    bool      `json:"libre,omitempty"`    // se contesta escribiendo
+	SinOtra  bool      `json:"sin_otra,omitempty"` // sin «ninguna, otra vuelta»
 }
 
 type Manifiesto struct {
@@ -178,8 +204,8 @@ func (d *Definicion) validar() error {
 				return err
 			}
 		}
-		for _, p := range g.Adjuntos {
-			if err := chequear(p, g.Clave+" attachment", true, true); err != nil {
+		for _, j := range g.Adjuntos {
+			if err := chequear(j.Archivo, g.Clave+" attachment", true, true); err != nil {
 				return err
 			}
 		}
@@ -342,7 +368,7 @@ func (a *App) nuevaDefinicion(o orden) (*Definicion, error) {
 		}
 		g.Libre = len(g.Opciones) == 0
 		for _, p := range pos[1:] {
-			g.Adjuntos = append(g.Adjuntos, absDesde(o.Cwd, p))
+			g.Adjuntos = append(g.Adjuntos, Adjunto{Archivo: absDesde(o.Cwd, p)})
 		}
 		d.M.Grupos = []Grupo{g}
 	case "verificar", "verify":
@@ -354,7 +380,7 @@ func (a *App) nuevaDefinicion(o orden) (*Definicion, error) {
 			Opciones: []Opcion{{Letra: "aprobado", Nombre: "✓ APPROVED", Desc: "It is right as it is."},
 				{Letra: "rechazado", Nombre: "✗ NOT YET", Desc: "Something is missing or wrong: say what in the note."}}}
 		for _, p := range pos[1:] {
-			g.Adjuntos = append(g.Adjuntos, absDesde(o.Cwd, p))
+			g.Adjuntos = append(g.Adjuntos, Adjunto{Archivo: absDesde(o.Cwd, p)})
 		}
 		d.M.Grupos = []Grupo{g}
 	}
@@ -629,36 +655,39 @@ func (a *App) tocar(p string, bucle bool) {
 		a.pararSonido()
 		return
 	}
+	a.tocarCon(p, bucle, 1)
+}
+
+// tocarCon: corta lo que suena (con fundido) y arranca p. Suena en el hilo
+// de audio (sonido.go), sin depender de los cuadros.
+func (a *App) tocarCon(p string, bucle bool, vol float32) {
 	a.pararSonido()
-	if !rl.IsAudioDeviceReady() {
-		rl.InitAudioDevice()
+	if !mezcla.iniciar() {
+		a.aviso, a.avisoHasta = "no audio device", a.t+5
+		return
 	}
-	m := rl.LoadMusicStream(p)
-	if !rl.IsMusicValid(m) {
+	v := cargarVoz(p)
+	if v == nil {
 		a.aviso, a.avisoHasta = "could not play "+filepath.Base(p), a.t+5
 		return
 	}
-	m.Looping = bucle
-	rl.PlayMusicStream(m)
-	a.musica, a.sonando = m, p
+	v.bucle, v.vol = bucle, vol
+	mezcla.sonar(v)
+	a.voz, a.sonando = v, p
 }
 
 func (a *App) pararSonido() {
 	if a.sonando == "" {
 		return
 	}
-	rl.StopMusicStream(a.musica)
-	rl.UnloadMusicStream(a.musica)
-	a.sonando = ""
+	mezcla.apagar(a.voz)
+	a.voz, a.sonando = nil, ""
 }
 
+// pasoSonido: solo se entera de que un sonido sin bucle terminó.
 func (a *App) pasoSonido() {
-	if a.sonando == "" {
-		return
-	}
-	rl.UpdateMusicStream(a.musica)
-	if !rl.IsMusicStreamPlaying(a.musica) {
-		a.pararSonido()
+	if a.sonando != "" && !mezcla.sigue(a.voz) {
+		a.voz, a.sonando = nil, ""
 	}
 }
 
@@ -1005,8 +1034,8 @@ func (a *App) grupo(d *Definicion, gi int, x, y, w float32, area rl.Rectangle) f
 	if len(g.Adjuntos) > 0 {
 		ax := x
 		fila := float32(0)
-		for _, p := range g.Adjuntos {
-			p = d.ruta(p)
+		for _, j := range g.Adjuntos {
+			p := d.ruta(j.Archivo)
 			switch {
 			case esImagen(p):
 				tex, ok := a.textura(p)
@@ -1027,6 +1056,9 @@ func (a *App) grupo(d *Definicion, gi int, x, y, w float32, area rl.Rectangle) f
 				fila = float32(math.Max(float64(fila), float64(ih)))
 			case esSonido(p):
 				s := "▶ " + filepath.Base(p)
+				if j.Bucle {
+					s = "⟳ " + filepath.Base(p)
+				}
 				if a.sonando == p {
 					s = "■ " + filepath.Base(p)
 				}
@@ -1036,7 +1068,7 @@ func (a *App) grupo(d *Definicion, gi int, x, y, w float32, area rl.Rectangle) f
 				}
 				_, c := a.chip(s, ax, y, cianNeon, a.sonando == p)
 				if c {
-					a.tocar(p, false)
+					a.tocar(p, j.Bucle)
 				}
 				ax += cw + 8
 				fila = float32(math.Max(float64(fila), float64(f.Tam+14)))
@@ -1287,8 +1319,8 @@ func imagenesGrupo(d *Definicion, gi int) []imgRef {
 	if g.Lamina != "" {
 		out = append(out, imgRef{d.ruta(g.Lamina), -1, "the full sheet"})
 	}
-	for _, p := range g.Adjuntos {
-		if esImagen(p) {
+	for _, j := range g.Adjuntos {
+		if p := j.Archivo; esImagen(p) {
 			out = append(out, imgRef{d.ruta(p), -1, filepath.Base(p)})
 		}
 	}
@@ -1455,8 +1487,9 @@ The options manifest (paths relative to the manifest):
    {"clave": "cart", "titulo": "Add to and remove from the cart",
     "que": "what is being decided (optional)",
     "lamina": "sheet.png",                       (optional: the whole sheet above)
-    "adjuntos": ["reference.png", "now.ogg"],    (optional: to look at or listen to)
-    "botones": [{"rotulo": "add", "bucle": false}, {"rotulo": "remove"}],
+    "adjuntos": ["reference.png", "now.ogg"],    (optional: to look at or listen to;
+                {"archivo": "now.ogg", "bucle": true} plays a sound in a loop)
+    "botones": [{"rotulo": "add", "bucle": false}, {"rotulo": "remove"}],   ("bucle": true loops it)
     "opciones": [
       {"letra": "A", "nombre": "…", "desc": "…", "origen": "…", "provisoria": true,
        "archivos": ["add_a.ogg", "remove_a.ogg"],  (one per button)

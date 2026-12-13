@@ -129,7 +129,8 @@ func (a *App) finCuadro() {
 //	chimu diag marcar CLAVE L     marca la opción L del grupo CLAVE
 //	chimu diag nota CLAVE TEXTO   escribe la nota de un grupo
 //	chimu diag visor G I          abre el visor en la imagen I del grupo G
-//	chimu diag tocar X.ogg        prueba el audio (con volumen 0)
+//	chimu diag tocar X.ogg [bucle] [oir]   prueba el audio: en silencio salvo con «oir»
+//	chimu diag parar              corta lo que suena
 //	chimu diag scroll PX          baja el detalle
 //	chimu diag go                 aprieta GO
 func (a *App) diag(args []string) string {
@@ -153,17 +154,22 @@ func (a *App) diag(args []string) string {
 			a.banDesp, a.visor = 0, nil
 		}
 		return "ok"
-	case "tocar": // prueba el audio sin que suene: volumen 0
+	case "tocar": // prueba el audio; en silencio salvo con «oir» (solo esa voz: el resto suena igual)
 		if len(args) < 2 {
-			return "error: diag tocar X.ogg"
+			return "error: diag tocar X.ogg [bucle] [oir]"
 		}
-		a.tocar(args[1], false)
-		rl.SetMasterVolume(0)
+		bucle, vol := tiene(args[2:], "bucle"), float32(0)
+		if tiene(args[2:], "oir") {
+			vol = 1
+		}
+		a.tocarCon(args[1], bucle, vol)
 		if a.sonando == "" {
 			return "error: did not play"
 		}
-		a.pasoSonido()
-		return fmt.Sprintf("playing: %v", rl.IsMusicStreamPlaying(a.musica))
+		return fmt.Sprintf("playing: %v (loop %v, %d frames)", mezcla.sigue(a.voz), bucle, len(a.voz.m)/a.voz.canales)
+	case "parar":
+		a.pararSonido()
+		return "ok"
 	case "scroll":
 		if len(args) > 1 {
 			v, _ := strconv.Atoi(args[1])

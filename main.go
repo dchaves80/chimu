@@ -74,7 +74,7 @@ type App struct {
 	perdidas   chan int              // respuestas que no llegaron (la orden se cortó)
 	resueltas  map[int]resuelta
 	texs       map[string]textura
-	musica     rl.Music
+	voz        *voz // lo que suena en la bandeja (sonido.go)
 	sonando    string
 	recorte    rl.Rectangle // área visible para los clics de este panel
 	clicTomado bool

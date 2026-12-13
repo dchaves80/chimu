@@ -1,0 +1,323 @@
+BUG 001 · La bandeja deja un hueco al repetir un sonido en bucle
+================================================================
+
+Fecha:        2026-12-13
+Severidad:    media. No frena el trabajo (hay un respaldo), pero un bucle con
+              hueco no se puede juzgar: se elige mal un sonido que en el juego
+              suena bien.
+Estado:       ARREGLADO en Chimu (2026-12-13), medido sin oído. Falta la
+              prueba de David en la app real (ver «Qué falta», al final).
+
+
+DE DÓNDE VIENE
+--------------
+Proyecto:     Vein Diggers (carpeta ~/Work/veta). Un juego de minería en
+              primera persona, en Java + jMonkeyEngine 3, en etapa de
+              prototipos (POC 1 a POC 8). Repositorio privado en Gitxub:
+              Cloe/vein-diggers.
+Dueño:        David, el que decide en el proyecto y el que contestó la prueba
+              en la bandeja.
+Equipo:       el equipo de Vein Diggers en Chimu, seis roles, cada uno una
+              sesión de Claude:
+                - Orquestador (Opus 5.5): habla con David y reparte el trabajo.
+                  Escribió este informe.
+                - Programador (Opus 5.5): el código del juego y los POC.
+                - Tester (Opus 5.5): verifica sin ventana.
+                - Diseñador (Fable 5): arte 3D en Blender y estilo visual.
+                - Sonidista (Sonnet 5.5): efectos, ambientes y música.
+                - Integrador (Opus 5.5): las herramientas de los demás
+                  (Blender, sonido, láminas, elegir). Encontró el bug y armó
+                  el diagnóstico.
+Contexto:     en la reunión del 2026-12-13 David anunció «chimu elegir»
+              (con «preguntar» y «verificar»), que reemplaza la página para
+              elegir que el equipo usaba hasta ese día (un servidor local en
+              127.0.0.1:8765, con WebAudio en el navegador). Al pasar a la
+              bandeja, el integrador hizo una prueba de bucles antes de
+              apagar la página vieja (pedido PD-055), porque el sonidista
+              entrega muchos sonidos que se repiten: ambientes, motores, el
+              taladro, zumbidos de hologramas.
+              Acta: ~/Work/veta/doc/reuniones/2026-12-13-anuncio-de-david-una-funcion-nueva-de-ch.md
+              El circuito acordado está en ~/Work/veta/CLAUDE.md, sección
+              «La bandeja de David».
+Respuesta:    ~/Work/veta/integrador/elecciones/def1.json (def 1, rol
+              integrador, pedido PD-055)
+Manifiesto:   el de la prueba se armó en un directorio temporal del
+              integrador; se rearma con los dos .ogg de abajo y un grupo por
+              sonido con "botones": [{"rotulo": "bucle", "bucle": true}].
+Impacto hoy:  el equipo dejó prendida la página vieja (127.0.0.1:8765) solo
+              como respaldo para escuchar bucles cortos. Todo lo demás (elegir
+              arte, preguntar, verificar) ya va por la bandeja.
+Contacto:     por David, o al orquestador del equipo (sesión veta-orquestador
+              en Chimu).
+
+
+QUÉ PASA
+--------
+En la bandeja (INBOX), un sonido marcado como bucle
+("botones": [{"bucle": true}]) deja un hueco audible en cada vuelta. Cuanto
+más corto es el sonido, más se nota, porque la vuelta llega más seguido.
+
+
+CÓMO SE ENCONTRÓ
+----------------
+Con «chimu elegir», David escuchó dos bucles y contestó:
+
+  Sonido            Archivo                                            Formato                       Duración  Resultado en la bandeja
+  ----------------  -------------------------------------------------  ----------------------------  --------  ------------------------------
+  Taladro           ~/Work/veta/sonido/exportados/taladro_bucle.ogg    Ogg Vorbis, mono, 48 kHz      3,012 s   SE OYE UN CORTE EN CADA VUELTA
+  Viento de noche   ~/Work/veta/sonido/exportados/superficie_noche.ogg Ogg Vorbis, estéreo, 48 kHz   24,0 s    Sin hueco audible (o lo tiene
+                                                                                                                y se disimula)
+
+
+POR QUÉ NO ES EL ARCHIVO
+------------------------
+- taladro_bucle.ogg pasa el control de bucle del proyecto
+  (sonido/scripts/contrato_ogg.py --bucle): el final empalma con el principio,
+  sin clic.
+- En la página vieja del proyecto (navegador, WebAudio con loop=true sobre el
+  sonido decodificado entero) suena SIN hueco.
+- En el juego (OpenAL, a través de jMonkeyEngine) también suena sin hueco.
+
+
+DÓNDE ESTÁ EN EL CÓDIGO
+-----------------------
+- bandeja.go, tocar(p, bucle), línea ~627:
+    m := rl.LoadMusicStream(p)
+    m.Looping = bucle
+    rl.PlayMusicStream(m)
+- bandeja.go, pasoSonido(), línea ~655: rl.UpdateMusicStream(a.musica), una
+  vez por cuadro.
+- main.go, cuadro(), línea ~221: llama a a.pasoSonido(); el ciclo corre con
+  rl.SetTargetFPS(60) (main.go:143).
+- raylib-go v0.63.0 (github.com/gen2brain/raylib-go/raylib).
+
+
+CAUSAS PROBABLES (A CONFIRMAR)
+------------------------------
+1. La vuelta del stream. Al llegar al final, UpdateMusicStream reposiciona el
+   decodificador de Vorbis al principio y recién ahí vuelve a llenar. Esa
+   vuelta, o el último bloque llenado a medias, deja unos milisegundos de
+   silencio. Es lo que más cuadra con «en uno de 3 s se nota y en uno de 24 s
+   casi no».
+
+2. El sonido depende de los cuadros. El buffer se rellena solo cuando el ciclo
+   de dibujo llama a pasoSonido(). Si un cuadro tarda (muchas terminales, una
+   reunión, la ventana sin foco o tapada), el buffer se vacía y se corta. Este
+   corte aparecería en cualquier momento, no solo en la vuelta. Se descarta con
+   los casos 6 y 7.
+
+3. El relleno del codificador Vorbis. Un .ogg puede traer unas muestras de
+   relleno al principio o al final. Si el decodificador de raylib no las
+   respeta igual que el navegador, aparece un hueco o un salto en el empalme.
+   Se descarta con el caso 4 (el mismo sonido en WAV).
+
+
+CASOS PARA PROBAR
+-----------------
+Todos con un manifiesto de «chimu elegir» y una opción con "bucle": true,
+escuchando un minuto como mínimo.
+
+  #   Caso                                                 Qué se espera              Qué indica si falla
+  --  ---------------------------------------------------  -------------------------  ---------------------------------------------
+  1   taladro_bucle.ogg (3 s, mono)                        Sin hueco                  El error en su forma más clara (hoy falla)
+  2   superficie_noche.ogg (24 s, estéreo)                 Sin hueco                  Igual que el 1; el hueco existe pero se
+                                                                                      disimula
+  3   Un bucle muy corto, de 0,25 a 1 s (un zumbido)       Sin hueco                  El peor caso: si hay hueco, suena como un
+                                                                                      tartamudeo
+  4   El taladro convertido a WAV                          Sin hueco                  Si el WAV suena bien y el OGG no, es la
+      (ffmpeg -i taladro_bucle.ogg t.wav)                                             causa 3 (Vorbis)
+  5   El taladro en MP3                                    Sin hueco                  El MP3 suma relleno propio: sirve para ver
+                                                                                      cuánto pesa
+  6   Bucle sonando con la ventana de Chimu sin foco o     Sin hueco                  Si corta, es la causa 2 (el sonido depende
+      detrás de otra                                                                  de los cuadros)
+  7   Bucle sonando mientras hay una reunión en curso o    Sin hueco                  Ídem: cuadros lentos que vacían el buffer
+      las terminales escriben mucho
+  8   Bucle a 44,1 kHz en lugar de 48 kHz                  Sin hueco                  Si solo falla a 48 kHz, hay un remuestreo en
+                                                                                      el medio
+  9   Clic en otra opción mientras suena un bucle          Se corta el anterior y     Que pararSonido() no deje un clic
+                                                           arranca el nuevo, sin
+                                                           chasquido
+  10  Clic de nuevo en el que suena                        Se para                    Hoy anda (alterna)
+  11  Un sonido SIN bucle                                  Suena una vez y se para    Hoy anda
+  12  Un ADJUNTO de sonido que es un bucle                 Hoy suena una sola vez     Ver el pedido aparte, abajo
+
+
+CÓMO MEDIRLO SIN DEPENDER DEL OÍDO
+----------------------------------
+Grabar la salida mientras suena el bucle (pw-record --target <monitor> o
+parec) y buscar en la grabación tramos de silencio de más de 1 ms o saltos
+bruscos en cada punto de vuelta (cada 3,012 s en el taladro). Una grabación de
+30 s del taladro tiene que salir sin ningún tramo de silencio.
+
+
+CÓMO ARREGLARLO (PROPUESTA)
+---------------------------
+Para los bucles, no usar MusicStream con Looping:
+
+1. Decodificar el sonido entero una sola vez (rl.LoadWave +
+   rl.LoadWaveSamples) a un arreglo en memoria.
+
+2. Crear un AudioStream propio (rl.LoadAudioStream(sampleRate, 32, canales)) y
+   alimentarlo desde ese arreglo con vuelta circular: si al llenar un bloque se
+   llega al final, seguir desde el principio DENTRO DEL MISMO BLOQUE. Nunca se
+   reposiciona un decodificador ni se rellena con ceros.
+
+3. Mejor todavía: llenarlo con un callback del hilo de audio
+   (SetAudioStreamCallback, si raylib-go lo expone) en vez de una vez por
+   cuadro. Así el sonido no depende de los cuadros y se arregla también la
+   causa 2. Si no está, llenar cada vez que IsAudioStreamProcessed lo pida y
+   agrandar el buffer (SetAudioStreamBufferSizeDefault) para aguantar cuadros
+   lentos.
+
+4. Para los sonidos SIN bucle se puede seguir usando MusicStream como hoy.
+
+
+PEDIDO APARTE (CHICO): LOS ADJUNTOS DE SONIDO NUNCA SE REPITEN
+--------------------------------------------------------------
+tocar(p, false) está fijo para los adjuntos (bandeja.go, ~línea 1039). Sirve
+para poner al lado «lo que suena hoy en el juego», y si eso es un bucle (un
+ambiente, un motor), hoy suena una sola vez.
+
+Propuesta: que un adjunto también se pueda marcar como bucle, por ejemplo
+
+    "adjuntos": [{"archivo": "ahora.ogg", "bucle": true}]
+
+aceptando también la forma de texto simple que existe hoy ("ahora.ogg").
+
+
+CUÁNDO ESTÁ ARREGLADO
+---------------------
+- Los casos 1 a 8 suenan sin hueco y la grabación de 30 s no tiene silencios.
+- Los casos 9 a 11 siguen andando como hoy.
+- Del lado de Vein Diggers, el integrador repite la prueba de bucles. Si da
+  bien, se apaga la página vieja (127.0.0.1:8765), que hoy queda prendida solo
+  como respaldo para escuchar bucles cortos.
+
+Las tres causas son hipótesis: los casos 4, 6 y 7 son los que dicen cuál es la
+verdadera.
+
+
+================================================================
+RESOLUCIÓN · 2026-12-13
+================================================================
+
+QUÉ SE MIDIÓ
+------------
+Todo con grabaciones, no de oído: el sonido se mandó a un sink de audio
+virtual de PipeWire (no suena en los parlantes), se grabó su salida con parec
+y se comparó muestra por muestra contra el bucle ideal (el archivo decodificado
+por ffmpeg, repetido).
+
+1. El decodificador NO es (causas 1 y 3 descartadas).
+   - El stb_vorbis que trae raylib-go v0.63.0, dando la vuelta como lo hace
+     raylib, entrega 144 570 muestras por vuelta, idénticas a las de ffmpeg
+     (±1 de redondeo). ffmpeg es lo que decodifica en el navegador.
+   - En el empalme no hay silencio y el salto es normal (1333 de 32768; en el
+     resto del sonido llega a 2410).
+   - Además, raylib no «reposiciona y después llena»: la vuelta pasa adentro
+     del mismo bloque (UpdateMusicStream, raudio.c).
+
+2. El MusicStream de raylib, en aislamiento, tampoco deja hueco.
+   - Un programa mínimo que toca el taladro como el tocar() viejo (MusicStream
+     + Looping + UpdateMusicStream cada 16 ms) sale perfecto, muestra por
+     muestra, en 3 vueltas. Sigue perfecto aunque cada 1,5 s haya un cuadro
+     trabado de 400 ms.
+   - Con cuadros trabados de 800 ms aparecen silencios de 384 ms. Así se
+     comprobó que el método detecta huecos de verdad.
+   - Por qué aguanta tanto: raylib arma un buffer de 2 × 12 800 muestras
+     (~533 ms). Solo se vacía si el ciclo de dibujo se traba más de ~400 ms.
+
+3. Conclusión: el hueco que oyó David viene del lado de Chimu (causa 2). El
+   sonido viejo dependía del ciclo de dibujo, y en la app real ese ciclo se
+   trabó lo suficiente para vaciar el buffer.
+   - En el código no apareció nada que trabe el cuadro cada 3 s. El vigía
+     corre «claude agents --json» en su propia rutina y suelta el candado
+     enseguida; las texturas se cargan una sola vez.
+   - Candidatos que quedan: muchas consolas escribiendo, una reunión, o la
+     ventana tapada o en otro escritorio de Hyprland (la sincronización
+     vertical puede dejar el cuadro esperando).
+   - No se midió la duración de los cuadros dentro de Chimu. Con el arreglo
+     ya no importa: el sonido no pasa más por el ciclo de dibujo.
+
+QUÉ SE CAMBIÓ
+-------------
+- sonido.go (nuevo): un mezclador propio que corre en el HILO DE AUDIO.
+  - Un solo AudioStream de 48 kHz, estéreo, float, que se llena con
+    SetAudioStreamCallback.
+  - Cada sonido se decodifica entero una vez (LoadWave + LoadWaveSamples, y
+    WaveFormat a 48 kHz si hace falta).
+  - El callback lo lee él solo. Los bucles dan la vuelta adentro del mismo
+    bloque, sin reposicionar nada ni rellenar con ceros.
+  - Nada depende de los cuadros: el ciclo de dibujo solo se entera de que un
+    sonido sin bucle terminó.
+  - Al cortar, el sonido baja en 10 ms (sin chasquido, caso 9). Al empezar
+    sube en 3 ms, solo la primera vez, nunca en las vueltas.
+  - Un sonido mono suena igual en los dos lados, como en el navegador. Antes
+    raylib lo bajaba unos 3 dB.
+  - Vale para TODOS los sonidos de la bandeja, con bucle o sin bucle.
+  - raylib-go guarda un único callback global: este es el único stream con
+    callback de Chimu.
+- bandeja.go:
+  - tocar(), pararSonido() y pasoSonido() usan el mezclador. MusicStream ya no
+    se usa.
+  - Los ADJUNTOS se pueden marcar como bucle (el pedido aparte):
+      "adjuntos": ["ref.png", {"archivo": "ahora.ogg", "bucle": true}]
+  - La forma de texto simple sigue valiendo. Sin bucle, se guarda como texto,
+    igual que antes.
+  - El chip de un adjunto en bucle muestra ⟳.
+  - Lo explica «chimu elegir --help».
+- autoprueba.go:
+  - «chimu diag tocar X.ogg [bucle] [oir]»: en silencio salvo con «oir».
+  - Ahora el silencio es solo de esa voz. Antes ponía el volumen general en 0
+    y NO lo devolvía: después de usarlo, todo sonaba mudo hasta reiniciar
+    Chimu.
+  - Se agregó «chimu diag parar».
+- sonido_test.go: el bucle sin hueco con bloques de cualquier tamaño, el final
+  de un sonido sin bucle, el fundido al cortar y el JSON de los adjuntos.
+- README: los adjuntos en bucle y el diag nuevo.
+
+CÓMO SE VERIFICÓ (los casos de arriba)
+--------------------------------------
+Con el mezclador nuevo (el mismo sonido.go), grabando la salida. El «ciclo de
+dibujo» se trabó 800 ms cada 1,5 s: con el sonido viejo, eso dejaba huecos de
+384 ms.
+
+  #   Caso                                  Resultado
+  --  ------------------------------------  ----------------------------------------------
+  1   taladro_bucle.ogg (3 s, mono)         Sin silencios. Idéntico al bucle ideal hasta
+                                            −100 dBFS, también en cada vuelta.
+  2   superficie_noche.ogg (24 s, estéreo)  Ídem.
+  3   Bucle corto: seno de 0,25 s (WAV)     41 vueltas sin ningún defecto (residuo 67 dB
+                                            por debajo de la señal).
+  4   Taladro en WAV                        Idéntico al bucle ideal (−157 dBFS).
+  5   Taladro en MP3                        Sin silencios. El período del bucle es exacto
+                                            (144 570 muestras): raylib respeta el relleno
+                                            que marca el codificador.
+  6/7 Cuadros lentos / ventana tapada       Cubiertos por las trabas de 800 ms. El sonido
+                                            ya no depende de los cuadros.
+  8   Taladro a 44,1 kHz (WAV)              Sin silencios ni saltos. La prueba encontró
+                                            una liberación doble al remuestrear; se
+                                            arregló antes de entregar.
+  9   Cambiar de sonido mientras suena      Sin silencio ni salto (fundido de 10 ms).
+  10  Clic en el que suena                  Se para (con fundido), igual que antes.
+  11  Sonido sin bucle                      Suena una vez y se para (prueba unitaria).
+  12  Adjunto en bucle                      Hecho: {"archivo": …, "bucle": true}.
+
+Ojo con el caso 3 en OGG: el codificador libvorbis de ffmpeg le recortó 128
+muestras a un seno de 0,5 s (quedó de 23 872 en vez de 24 000). Ese salto en
+cada vuelta es del ARCHIVO, no de Chimu. Conviene que el control de bucle del
+proyecto (contrato_ogg.py --bucle) mire también que la duración no cambie al
+codificar.
+
+Los programas de prueba y las grabaciones están en el scratchpad de la sesión
+(se borran al reiniciar):
+  /tmp/claude-1000/s/941762794499/scratchpad/arnes2
+
+QUÉ FALTA
+---------
+1. Reiniciar Chimu: el binario nuevo ya está compilado (./chimu).
+2. Que David (o el integrador de Vein Diggers) repita la prueba de bucles del
+   pedido PD-055 en la bandeja real: el taladro, un zumbido corto y la noche,
+   un minuto cada uno, con el equipo trabajando.
+3. Si da bien, se apaga la página vieja (127.0.0.1:8765) y este bug se cierra.
+
