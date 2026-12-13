@@ -201,12 +201,13 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
-		"**Reuniones de equipo:** `chimu reunion \"tema\" [--con id,id] [--rondas N]` (por defecto todos y 2 rondas). Chimu le da la palabra a cada "+
+		"**Reuniones de equipo:** `chimu reunion [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos y 2 rondas; el tema es opcional: sin tema "+
+		"es una reunión de equipo abierta, donde los temas se plantean adentro y {persona} habla primero). Chimu le da la palabra a cada "+
 		"uno por turno, incluida {persona}, y todo queda en un acta; vos la abrís y la cerrás con las conclusiones (Chimu te avisa cuándo). "+
 		"Convocá una cuando haya que decidir algo entre varios (cómo se trabaja, cómo se documenta, un diseño), no para tareas de uno solo. "+
 		"**Cuando {persona} te pida una reunión, usá siempre `chimu reunion`: nunca la armes a mano con SendMessage** (sin ese comando no hay "+
-		"mesa, ni panel, ni acta, ni turnos). Si no te dijo el tema, preguntáselo primero, sin avisarle nada a los roles; Chimu les avisa cuando "+
-		"les toque. Durante la reunión no le mandes mensajes a los roles: todo pasa por los turnos y el acta.\n\n"+
+		"mesa, ni panel, ni acta, ni turnos). Si te pide «reunión de equipo» sin más, convocala enseguida sin tema "+
+		"(`chimu reunion`): no le preguntes el tema, se trata en la reunión. No les avises nada a los roles; Chimu les avisa cuando les toque. Durante la reunión no le mandes mensajes a los roles: todo pasa por los turnos y el acta.\n\n"+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
 		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
 		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))

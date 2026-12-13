@@ -48,6 +48,7 @@ type intervencion struct {
 
 type Reunion struct {
 	tema    string
+	abierta bool   // sin tema fijo: los temas salen en la reunión
 	acta    string // ruta absoluta
 	part    []string
 	rondas  int
@@ -113,8 +114,9 @@ func (a *App) convocar(args []string) (string, error) {
 		}
 	}
 	t := strings.TrimSpace(strings.Join(tema, " "))
-	if t == "" {
-		return "", fmt.Errorf("missing the topic: chimu reunion \"topic\" [--con id,id] [--rondas N]")
+	abierta := t == ""
+	if abierta {
+		t = "Reunión de equipo"
 	}
 	var part []string
 	if con != "" {
@@ -139,7 +141,11 @@ func (a *App) convocar(args []string) (string, error) {
 		}
 	}
 	if !contiene(part, persona) {
-		part = append(part, persona)
+		if abierta { // sin tema: la persona habla primero, para plantear los temas
+			part = append([]string{persona}, part...)
+		} else {
+			part = append(part, persona)
+		}
 	}
 	if _, ok := a.terms["orquestador"]; !ok {
 		return "", fmt.Errorf("the team has no orchestrator to chair the meeting")
@@ -150,13 +156,17 @@ func (a *App) convocar(args []string) (string, error) {
 	for i := 2; fileExists(acta); i++ {
 		acta = filepath.Join(dir, fmt.Sprintf("%s-%s-%d.md", time.Now().Format("2006-01-02"), slug(t), i))
 	}
-	r := &Reunion{tema: t, acta: acta, part: part, rondas: rondas}
+	r := &Reunion{tema: t, abierta: abierta, acta: acta, part: part, rondas: rondas}
 	var nombres []string
 	for _, id := range append([]string{"orquestador"}, part...) {
 		nombres = append(nombres, a.nombreReu(id))
 	}
-	cab := fmt.Sprintf("# Reunión: %s\n\n- Fecha: %s\n- Participan: %s\n- Rondas: %d\n\n",
-		t, time.Now().Format("2006-01-02 15:04"), strings.Join(nombres, ", "), rondas)
+	tit := "Reunión: " + t
+	if abierta {
+		tit = t
+	}
+	cab := fmt.Sprintf("# %s\n\n- Fecha: %s\n- Participan: %s\n- Rondas: %d\n\n",
+		tit, time.Now().Format("2006-01-02 15:04"), strings.Join(nombres, ", "), rondas)
 	if err := os.WriteFile(acta, []byte(cab), 0o644); err != nil {
 		return "", err
 	}
@@ -170,6 +180,9 @@ func (a *App) convocar(args []string) (string, error) {
 	a.reu = r
 	a.esc.Mesa(append([]string{"orquestador"}, part...))
 	rel, _ := filepath.Rel(a.proy, acta)
+	if abierta {
+		return fmt.Sprintf("Team meeting started (%d rounds, %d participants). Minutes: %s. You open it (Chimu tells you when): wait for your turn.", rondas, len(part)+1, rel), nil
+	}
 	return fmt.Sprintf("Meeting «%s» started (%d rounds, %d participants). Minutes: %s. You open it: wait for your turn.", t, rondas, len(part)+1, rel), nil
 }
 
@@ -346,14 +359,21 @@ func (a *App) consigna(t *turno) string {
 		"Si querés preguntarle algo a alguien, agregá `--a <id>` (" + strings.Join(ids, ", ") + ") y te contesta enseguida. " +
 		"En este turno no hagas otra cosa: ni código ni archivos; lo que haya que hacer sale en las conclusiones."
 	cab := fmt.Sprintf("[Reunión de equipo · «%s»] ", r.tema)
+	if r.abierta {
+		cab = "[Reunión de equipo] "
+	}
 	var s string
-	switch t.tipo {
-	case "abrir":
+	switch {
+	case t.tipo == "abrir" && r.abierta:
+		s = cab + fmt.Sprintf("{persona} convocó una reunión de equipo sin tema fijo: los temas se plantean en la reunión. Abrila vos: saludá y contá en pocas "+
+			"líneas en qué está el equipo (lo hecho, lo que está en curso, lo trabado), para que todos arranquen sabiendo lo mismo. Después habla {persona}. "+
+			"El acta es `%s`. ", rel) + como
+	case t.tipo == "abrir":
 		s = cab + fmt.Sprintf("Convocaste esta reunión y la abrís vos: presentá el tema, el contexto y qué hay que decidir. El acta es `%s`. ", rel) + como
-	case "cerrar":
+	case t.tipo == "cerrar":
 		s = cab + fmt.Sprintf("Terminaron las rondas. Releé el acta `%s` y cerrá la reunión con `chimu decir`: qué se decidió, qué quedó abierto y qué pedidos salen (para quién). "+
 			"Después de cerrar, anotá esos pedidos y repartilos como siempre.", rel)
-	case "respuesta":
+	case t.tipo == "respuesta":
 		s = cab + fmt.Sprintf("%s te pregunta: «%s». Leé el acta `%s` si necesitás contexto y respondé. ", a.nombreReu(t.deQuien), unaLinea(t.pregunta), rel) + como
 	default:
 		s = cab + fmt.Sprintf("Ronda %d de %d: te toca hablar. Leé el acta `%s` (lo que dijeron los demás) y aportá desde tu rol. ", t.ronda, r.rondas, rel) + como
@@ -465,7 +485,11 @@ func (a *App) reunionTeclado() bool {
 func (a *App) panelReunion(rr rl.Rectangle) {
 	r := a.reu
 	ambar := rl.Color{255, 196, 0, 255}
-	in := panel(a.fUI, rr.X, rr.Y, rr.Width, rr.Height, "MEETING // "+mayus(r.tema), ambar, a.t)
+	titulo := "MEETING // " + mayus(r.tema)
+	if r.abierta {
+		titulo = "TEAM MEETING"
+	}
+	in := panel(a.fUI, rr.X, rr.Y, rr.Width, rr.Height, titulo, ambar, a.t)
 	f := a.fUIc
 	lh := float32(f.Tam) + 6
 
