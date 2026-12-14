@@ -104,6 +104,13 @@ type Taller struct {
 	registro   []string // quién hizo qué (etapa 0: la persona y el motor)
 	errores    []string // lo último de la salida de error del motor
 	per        edicionPerillas
+	// por comando (etapa 2, taller_api.go)
+	actor  string // quién da la orden que se está haciendo ("" = la persona, con el mouse)
+	nReg   int    // cuántas líneas se anotaron en total
+	envios int    // cuántas órdenes se le mandaron al motor
+	nMarca int64
+	pend   map[int64]*pendienteTaller
+	cam    map[string]any // la cámara, como la contó el motor
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -138,19 +145,30 @@ func nombreMaterial(m string) string {
 }
 
 // abrirTaller: muestra la solapa; si el motor no corre, lo lanza.
-func (a *App) abrirTaller() {
+func (a *App) abrirTaller() { a.arrancarTaller(true, "") }
+
+// arrancarTaller: lanza el motor si no corre. Con mostrar, la persona pasa a la
+// solapa; sin mostrar (un agente que trabaja por comando), su pantalla no cambia.
+func (a *App) arrancarTaller(mostrar bool, actor string) {
 	if a.casa {
 		return
 	}
-	a.vistaTal, a.vistaBan = true, false
+	if mostrar {
+		a.vistaTal, a.vistaBan = true, false
+	}
 	if a.tal != nil && a.tal.estado != "terminado" && a.tal.estado != "error" {
-		a.tal.enviar(map[string]any{"cmd": "pausa", "si": false})
+		if mostrar {
+			a.tal.enviar(map[string]any{"cmd": "pausa", "si": false})
+		}
 		return
 	}
 	if a.tal != nil {
+		vista := a.vistaTal
 		a.cerrarTaller()
+		a.vistaTal = vista
 	}
-	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, luz: "estudio", eventos: make(chan map[string]any, 256), desde: time.Now()}
+	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, luz: "estudio", eventos: make(chan map[string]any, 256), desde: time.Now(), actor: actor}
+	defer func() { t.actor = "" }()
 	a.tal = t
 	t.raiz = a.proy
 	if p := os.Getenv("CHIMU_TALLER_PROYECTO"); p != "" { // para probar con otro proyecto sin abrir su equipo
@@ -227,7 +245,7 @@ func (a *App) abrirTaller() {
 		return
 	}
 	t.cmd, t.in = cmd, in
-	t.anotar("you opened the lab · " + nombreMaterial(t.material) + " on " + nombreModelo(t.modelo))
+	t.anotar(t.yo() + " opened the lab · " + nombreMaterial(t.material) + " on " + nombreModelo(t.modelo))
 	switch {
 	case t.mod.Dir == "":
 		t.anotar("no jME module found in this project: jME's own Lighting material")
@@ -289,12 +307,16 @@ func (t *Taller) enviar(o map[string]any) {
 	if t == nil || t.in == nil {
 		return
 	}
+	if o["cmd"] != "marca" {
+		t.envios++
+	}
 	b, _ := json.Marshal(o)
 	t.in.Write(append(b, '\n'))
 }
 
 func (t *Taller) anotar(s string) {
 	t.registro = append(t.registro, time.Now().Format("15:04:05")+"  "+s)
+	t.nReg++
 	if len(t.registro) > 200 {
 		t.registro = t.registro[len(t.registro)-200:]
 	}
@@ -307,6 +329,7 @@ func (a *App) cerrarTaller() {
 		return
 	}
 	a.tal, a.vistaTal = nil, false
+	a.vencerEsperas(t, "the lab was closed")
 	t.enviar(map[string]any{"cmd": "salir"})
 	if t.in != nil {
 		t.in.Close()
@@ -362,6 +385,9 @@ func (a *App) pasoTaller(dt float32) {
 		t.fpsVista, t.vistas, t.relojSeg = t.vistas, 0, t.relojSeg-1
 	}
 	a.pasoLiga(dt)
+	if len(t.pend) > 0 && t.relojSeg < dt { // una vez por segundo
+		a.vencerEsperas(t, "")
+	}
 	if t.mem != nil && a.vistaTal {
 		t.leerCuadro()
 	}
@@ -399,6 +425,10 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		}
 	case "luz":
 		t.luz = s("nombre")
+	case "marca":
+		a.marcaTaller(t, int64(f("id")))
+	case "camara":
+		t.cam = map[string]any{"yaw": ev["yaw"], "pitch": ev["pitch"], "dist": ev["dist"]}
 	case "bloom":
 		t.bloomSi, _ = ev["si"].(bool)
 		t.bloomF = f("fuerza")
@@ -454,6 +484,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.anotar("building the engine (first time only)…")
 		}
 	case "salio":
+		a.vencerEsperas(t, "the lab's engine stopped"+talMsg(t))
 		if t.estado != "error" {
 			t.estado = "terminado"
 		}
@@ -610,7 +641,7 @@ func (a *App) tallerModelo(m string) {
 		return
 	}
 	t.enviar(map[string]any{"cmd": "modelo", "nombre": m})
-	t.anotar("you: model → " + nombreModelo(m))
+	t.anotar(t.yo() + ": model → " + nombreModelo(m))
 }
 
 func (a *App) tallerMaterial(m string) {
@@ -627,7 +658,7 @@ func (a *App) tallerMaterial(m string) {
 	}
 	t.pedido = m
 	t.enviar(o)
-	t.anotar("you: material → " + nombreMaterial(m))
+	t.anotar(t.yo() + ": material → " + nombreMaterial(m))
 }
 
 func (a *App) tallerLuz(l string) {
@@ -637,7 +668,7 @@ func (a *App) tallerLuz(l string) {
 	}
 	t.luz = l
 	t.enviar(map[string]any{"cmd": "luz", "nombre": l})
-	t.anotar("you: light → " + talNombreLuz[l])
+	t.anotar(t.yo() + ": light → " + talNombreLuz[l])
 }
 
 func (a *App) tallerBloom(si bool) {
@@ -648,9 +679,9 @@ func (a *App) tallerBloom(si bool) {
 	t.bloomSi = si
 	t.enviar(map[string]any{"cmd": "bloom", "si": si})
 	if si {
-		t.anotar("you: bloom on")
+		t.anotar(t.yo() + ": bloom on")
 	} else {
-		t.anotar("you: bloom off")
+		t.anotar(t.yo() + ": bloom off")
 	}
 }
 

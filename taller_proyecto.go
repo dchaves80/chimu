@@ -370,7 +370,7 @@ func (a *App) tallerModulo(m ModuloJME) {
 		return
 	}
 	a.talModulo = m.Dir
-	t.anotar("you: module → " + m.Nombre)
+	t.anotar(t.yo() + ": module → " + m.Nombre)
 	reg := t.registro
 	a.cerrarTaller()
 	a.abrirTaller()

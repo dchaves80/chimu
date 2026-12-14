@@ -114,6 +114,7 @@ func main() {
 		fmt.Println("       chimu decir \"…\" [--a id]  |  chimu pasar          speak, or pass, in the meeting when you have the floor")
 		fmt.Println("       chimu elegir <opciones.json> | preguntar \"…\" | verificar \"…\"   ask the person (waits for the answer; chimu elegir --help)")
 		fmt.Println("       chimu esperar <N> | bandeja                                 wait again for def N · what is waiting in the inbox")
+		fmt.Println("       chimu taller [orden …]                                      the shader lab by command (chimu taller --help)")
 		return
 	}
 	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>

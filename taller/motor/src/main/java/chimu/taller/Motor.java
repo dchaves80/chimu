@@ -105,6 +105,8 @@ public final class Motor extends SimpleApplication {
     private Material mat;
     private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
     private boolean girar = true, pausa;
+    /** Marcas pedidas (etapa 2): se contestan cuando sale el primer cuadro con todo lo anterior ya hecho, también en pausa. */
+    private final List<Long> marcas = new ArrayList<>();
     // la luz de prueba y el bloom (etapa 1, paso 4)
     static final List<String> LUCES = List.of("estudio", "oscuro", "lampara", "antorcha", "sol");
     private String luz = "estudio";
@@ -304,6 +306,11 @@ public final class Motor extends SimpleApplication {
         if (tds == null) return false;
         for (var td : tds) if (td.getLightMode() != com.jme3.material.TechniqueDef.LightMode.Disable) return true;
         return false;
+    }
+
+    private void avisarCamara() {
+        evento("camara", "yaw", Math.round(yaw * FastMath.RAD_TO_DEG * 10) / 10.0, "pitch", Math.round(pitch * FastMath.RAD_TO_DEG * 10) / 10.0,
+                "dist", Math.round(dist * 1000) / 1000.0, "radio", Math.round(radio * 1000) / 1000.0, "girar", girar);
     }
 
     private void ponerBloom(Boolean si, Float fuerza) {
@@ -777,11 +784,9 @@ public final class Motor extends SimpleApplication {
             recargarEn = 0;
             recargar();
         }
-        if (pausa) {
+        if (pausa) { // sin solapa no se lee ni se muestra; la cámara igual sigue las órdenes (un agente trabaja así)
             try { Thread.sleep(50); } catch (InterruptedException ignored) { }
-            return;
-        }
-        if (girar) yaw += tpf * 0.45f;
+        } else if (girar) yaw += tpf * 0.45f;
         pitch = FastMath.clamp(pitch, -1.45f, 1.45f);
         dist = FastMath.clamp(dist, radio * 1.5f, radio * 40f); // más cerca, la cámara queda adentro del modelo
         float cp = FastMath.cos(pitch);
@@ -798,7 +803,7 @@ public final class Motor extends SimpleApplication {
             antorcha.setColor(new ColorRGBA(1f, 0.55f, 0.2f, 1).mult(2f * f));
         }
         reloj += tpf;
-        if (reloj >= 1f) {
+        if (reloj >= 1f && !pausa) {
             evento("stats", "fps", cuadrosSeg, "leer_ms", cuadrosSeg > 0 ? Math.round(leerMsSeg / cuadrosSeg * 100) / 100.0 : 0);
             reloj -= 1f;
             cuadrosSeg = 0;
@@ -815,7 +820,7 @@ public final class Motor extends SimpleApplication {
         @Override public void preFrame(float tpf) { }
         @Override public void postQueue(RenderQueue rq) { }
         @Override public void postFrame(FrameBuffer out) {
-            if (pausa) return;
+            if (pausa && marcas.isEmpty()) return;
             long t0 = System.nanoTime();
             lectura.clear();
             // RGBA y no BGRA: ANGLE devuelve RGBA aunque se le pida BGRA (lo aprendido en Vein Diggers)
@@ -831,6 +836,8 @@ public final class Motor extends SimpleApplication {
             mem.putLong(8, seq);
             leerMsSeg += (System.nanoTime() - t0) / 1e6;
             cuadrosSeg++;
+            for (long id : marcas) evento("marca", "id", id, "seq", seq);
+            marcas.clear();
         }
         @Override public void cleanup() { }
         @Override public void setProfiler(AppProfiler p) { }
@@ -886,6 +893,14 @@ public final class Motor extends SimpleApplication {
                 case "param" -> cambiarParam(o.get("k").getAsString(), o.get("v").getAsString());
                 case "perillas" -> avisarPerillas();
                 case "luz" -> ponerLuz(o.get("nombre").getAsString());
+                case "marca" -> marcas.add(o.get("id").getAsLong());
+                case "camara" -> { // absoluta: grados y metros; lo que no viene queda como está
+                    if (o.has("yaw")) yaw = o.get("yaw").getAsFloat() * FastMath.DEG_TO_RAD;
+                    if (o.has("pitch")) pitch = FastMath.clamp(o.get("pitch").getAsFloat() * FastMath.DEG_TO_RAD, -1.45f, 1.45f);
+                    if (o.has("dist")) dist = FastMath.clamp(o.get("dist").getAsFloat(), radio * 1.5f, radio * 40f);
+                    avisarCamara();
+                }
+                case "donde" -> avisarCamara();
                 case "bloom" -> ponerBloom(o.has("si") ? o.get("si").getAsBoolean() : null, o.has("fuerza") ? o.get("fuerza").getAsFloat() : null);
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");

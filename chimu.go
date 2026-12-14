@@ -222,6 +222,11 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"(opciones con imágenes y sonidos; el formato: `chimu elegir --help`), `chimu preguntar \"…\" [--opciones \"A|B\"]` o "+
 		"`chimu verificar \"…\" [archivos…]`. Corrélo con Bash **en segundo plano** (run_in_background): queda esperando hasta que {persona} "+
 		"responda y apriete GO, y te avisa al terminar con la respuesta, que también queda en `orquestador/elecciones/def<N>.json`. Mientras, seguí con lo tuyo.\n\n"+
+		"**El taller de shaders (⬡ SHADER LAB).** Si el proyecto es un juego en jMonkeyEngine, Chimu tiene un taller de materiales y shaders "+
+		"que es uno solo para todos: lo que hacés por comando, {persona} lo ve en vivo si tiene la solapa abierta, y queda en su registro con tu nombre. "+
+		"`chimu taller --help` dice todo; lo principal: `chimu taller` (el estado: material, modelo, luz, perillas, errores con archivo y línea), "+
+		"`chimu taller material M`, `model X`, `knob K V`, `light L`, `photo foto.png` (lo mismo que ve {persona}) y `chimu taller compare a.png b.png` "+
+		"(ΔE). Trabajá sin cambiarle la pantalla; si {persona} te dice «vamos al taller» o «mostrame», `chimu taller show`. "+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
 		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
 		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))
@@ -664,6 +669,8 @@ func (a *App) ejecutar(o orden) string {
 		return a.listarBandeja()
 	case "diag":
 		return a.diag(o.Args)
+	case "taller", "lab":
+		return a.ordenTaller(o)
 	case "estado":
 		var b strings.Builder
 		if a.casa {
@@ -722,6 +729,15 @@ func cliente(args []string) int {
 		fmt.Println(ayudaElegir)
 		return 0
 	}
+	if args[0] == "taller" || args[0] == "lab" { // la ayuda y las medidas sobre fotos no necesitan a Chimu
+		if tiene(args[1:], "--help") || tiene(args[1:], "-h") || (len(args) > 1 && args[1] == "help") {
+			fmt.Println(ayudaTaller)
+			return 0
+		}
+		if len(args) > 1 && (args[1] == "measure" || args[1] == "medir" || args[1] == "compare" || args[1] == "comparar") {
+			return medirCLI(args[1:])
+		}
+	}
 	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Chimu is not open (start it with «chimu»).")
@@ -750,7 +766,7 @@ func cliente(args []string) int {
 }
 
 var ordenesCliente = map[string]bool{"abrir": true, "casa": true, "sumar": true, "sacar": true, "estado": true, "proyectos": true, "reunion": true, "meet": true, "junta": true, "sala": true, "planning": true, "decir": true, "pasar": true, "terminar": true,
-	"elegir": true, "pick": true, "preguntar": true, "ask": true, "verificar": true, "verify": true, "esperar": true, "wait": true, "bandeja": true, "inbox": true, "diag": true}
+	"elegir": true, "pick": true, "preguntar": true, "ask": true, "verificar": true, "verify": true, "esperar": true, "wait": true, "bandeja": true, "inbox": true, "diag": true, "taller": true, "lab": true}
 
 // numDef: el número de def de una respuesta («… answered def 7 …»).
 func numDef(r string) int {

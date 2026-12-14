@@ -73,14 +73,14 @@ Lo que quedó probado de paso:
 
 **Dónde quedó (2026-12-14):** se abre Vein Diggers y un ejemplo Gradle en jME 3.6.1 sin adaptador; los errores salen en su línea. Falta comprobar «igual que el juego» foto contra foto: la gema y el halo sí se arman con lo que ya hay, pero Terreno, Fosforo y Cielo reciben del código del juego cosas que no están en ningún archivo (el atlas de texturas que arma `Texturas.atlas`, la posición de la lámpara, el sol). Eso es el adaptador del juego del punto 1 del requerimiento («una escena del juego»): queda para cuando se haga la escena, junto con las fotos de la etapa 2.
 
-### Etapa 2 · Los agentes en el taller
-- La API completa por comando (`chimu taller …`), con salida en texto o JSON y código de error: listar, abrir, poner perillas, modelo, luz, cámara y filtros, compilar.
-- **Sin pantalla:** si la solapa no está abierta, el agente igual trabaja (el motor corre solo).
-- Fotos a PNG, también en lote.
-- Medir sobre la foto: color medio de una zona, ΔE entre dos zonas, píxeles que cambian entre dos tomas, si algo ilumina lo de al lado.
+### Etapa 2 · Los agentes en el taller ← *en curso*
+- [x] **La API por comando** (2026-12-14): `chimu taller …` (o `chimu lab …`) desde la consola de cualquier agente. Pasa por el Chimu abierto: es el mismo taller que ve la persona, y lo que hace el agente queda en el registro con su nombre («SHADERS: Late → 0.5»). Estado (`chimu taller`, también `--json`), módulos, materiales, modelos, perillas, luz, bloom, giro, cámara (grados y metros), ligar el JSON y elegir variante. Cada orden se contesta **cuando el motor ya la hizo** (Chimu le manda una marca detrás; si en el medio se mandó algo más, como las perillas de un JSON, otra vuelta): la respuesta son las líneas del registro de esa orden, y si hubo un error (un shader que no compila, con su archivo y su línea; un valor que no sirve) el comando falla. `chimu taller --help` lo explica todo; a los agentes se les cuenta en sus instrucciones.
+- [x] **Sin pantalla:** si la solapa no está abierta, el agente igual trabaja: el motor arranca en segundo plano y la pantalla de la persona no cambia. En pausa no se dibuja más que lo que se pide (una foto, una marca). `chimu taller show` la pone en la pantalla de la persona («vamos al taller»).
+- [x] **Fotos a PNG:** `chimu taller photo foto.png`, el mismo cuadro que ve la persona (o el que vería, si no está mirando), con todo lo anterior ya hecho.
+- [x] **Medir sobre la foto** (sin Chimu abierto): `chimu taller measure foto.png [X Y W H]` (color medio en sRGB, L*, el píxel más brillante, cuánto está quemado) y `chimu taller compare a.png b.png [zona]` (ΔE de los colores medios, con su lectura: «no se nota» … «otro color», y cuántos píxeles cambian de forma visible).
+- Fotos en lote y a otro tamaño que el de la solapa.
 - Armar un `chimu elegir` con variantes para la bandeja y leer lo que eligió la persona.
 - **Invitar agentes** a la solapa (a1): a un lado sus consolas, las de siempre, y abajo el registro de quién hizo qué, como el acta de las reuniones.
-- «Qué tiene la persona en pantalla»: el agente pide el estado y una foto de lo mismo que se ve.
 
 **Cuándo está:** un agente, solo por comando, cambia una perilla, saca dos fotos, mide la diferencia de color entre dos gemas y le manda a David un `chimu elegir` con tres variantes. Con la solapa abierta, David ve cada paso.
 

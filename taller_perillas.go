@@ -201,7 +201,7 @@ func (t *Taller) anotarParam(k, v string) {
 	if v == "" {
 		v = "none"
 	}
-	t.anotar("you: " + k + " → " + v)
+	t.anotar(t.yo() + ": " + k + " → " + v)
 }
 
 // soltarPerilla: terminó un arrastre o se cerró un selector: queda anotado el valor final.

@@ -320,7 +320,8 @@ func proponerLigas(material string, ps []*Perilla, jsons []string, raiz string, 
 			if !ok {
 				return
 			}
-			if par := emparejar(ps, m); len(par) >= 2 && len(par) > len(mejor.Params) {
+			// al menos dos, y casi todas las claves del objeto: si no, es un parecido de casualidad
+			if par := emparejar(ps, m); len(par) >= 2 && len(par)*4 >= len(m)*3 && len(par) > len(mejor.Params) {
 				l := Liga{Material: material, Archivo: j, Objeto: strings.Join(camino, "."), Params: par}
 				if len(camino) > 0 {
 					padre, _ := bajar(doc, camino[:len(camino)-1])
@@ -422,7 +423,11 @@ func (a *App) ligarMaterial() {
 		}
 		return
 	}
-	a.leerLiga(anterior == nil || anterior.Archivo != lg.liga.Archivo)
+	nueva := anterior == nil || anterior.Archivo != lg.liga.Archivo
+	if nueva {
+		lg.variante = "" // recién ligada: la variante que nombra el modelo (gema_rubi.glb → rubi), o la primera
+	}
+	a.leerLiga(nueva)
 }
 
 // leerLiga: los valores del archivo (de la variante elegida) van al motor.
@@ -569,7 +574,7 @@ func (a *App) ligar(l Liga) {
 		ks = append(ks, k+"←"+v)
 	}
 	sort.Strings(ks)
-	t.anotar(fmt.Sprintf("you: bound %s to %s (%s) · saved in taller/ligas.json", nombreMaterial(l.Material), l.Archivo, strings.Join(ks, ", ")))
+	t.anotar(t.yo() + fmt.Sprintf(": bound %s to %s (%s) · saved in taller/ligas.json", nombreMaterial(l.Material), l.Archivo, strings.Join(ks, ", ")))
 	a.ligarMaterial()
 }
 
@@ -589,7 +594,7 @@ func (a *App) desligar() {
 		t.anotar("ERROR " + err.Error())
 		return
 	}
-	t.anotar("you: unbound " + nombreMaterial(t.material) + " from " + t.lg.liga.Archivo)
+	t.anotar(t.yo() + ": unbound " + nombreMaterial(t.material) + " from " + t.lg.liga.Archivo)
 	t.lg.liga, t.lg.propDe = nil, ""
 	a.ligarMaterial()
 }
@@ -603,7 +608,7 @@ func (a *App) elegirVariante(v string, porModelo bool) {
 	if porModelo {
 		t.anotar(t.lg.liga.Grupo + " → " + v + " (it matches the model)")
 	} else {
-		t.anotar("you: " + t.lg.liga.Grupo + " → " + v)
+		t.anotar(t.yo() + ": " + t.lg.liga.Grupo + " → " + v)
 	}
 	a.leerLiga(false)
 }
