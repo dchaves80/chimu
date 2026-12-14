@@ -5,8 +5,12 @@ Fecha:        2026-12-13
 Severidad:    media. No frena el trabajo (hay un respaldo), pero un bucle con
               hueco no se puede juzgar: se elige mal un sonido que en el juego
               suena bien.
-Estado:       ARREGLADO en Chimu (2026-12-13), medido sin oído. Falta la
-              prueba de David en la app real (ver «Qué falta», al final).
+Estado:       CERRADO (2026-12-13). Arreglado en Chimu (a9414a7) y probado
+              por David en la app real: prueba 2 de Vein Diggers
+              (~/Work/veta/integrador/elecciones/def2.json), con el taladro
+              (3 s), un zumbido (4 s), la noche (24 s) y un adjunto en bucle,
+              los cuatro sin hueco. La página vieja (127.0.0.1:8765) ya está
+              apagada.
 
 
 DE DÓNDE VIENE
