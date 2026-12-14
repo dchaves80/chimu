@@ -96,7 +96,7 @@ func TestAyudaCompleta(t *testing.T) {
 	}
 	c := &Config{ID: "p", Titulo: "P", Roles: []Rol{{ID: "a", Nombre: "A"}}}
 	for nombre, s := range map[string]string{"Manager": sistemaCasa("/x"), "orchestrator": sistemaOrqProyecto("/x", c, "p-orq")} {
-		if !strings.Contains(s, "chimu help") || strings.Contains(s, "ni corras `--help`") || strings.Contains(s, "ni `--help`") {
+		if !strings.Contains(s, "chimu help") || !strings.Contains(s, "puede que Chimu no lo tenga") || strings.Contains(s, "ni corras `--help`") || strings.Contains(s, "ni `--help`") {
 			t.Errorf("%s: chimu help must be at hand, never forbidden", nombre)
 		}
 	}

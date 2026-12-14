@@ -38,6 +38,9 @@ The shader lab (chimu help lab)
   chimu taller [command …]            the shader lab by command: materials, knobs, models, photos, node graphs (same as: lab)
 
   chimu diag …                        Chimu's own diagnostics (for whoever works on Chimu itself)
+
+Missing something? Chimu may not have it yet. Don't invent it or work around it: tell the person (a role tells the
+orchestrator) and suggest it: the command, what it would do and what you need it for.
 `
 
 var ayudaEquipo = `Projects and the team
@@ -106,4 +109,6 @@ func imprimirAyuda(tema string) int {
 // La línea que va en la base de todos los agentes.
 const ayudaEnLaBase = "**Chimu siempre a mano.** Para cualquier cosa de Chimu (el equipo, las reuniones, la bandeja de {persona}, el taller de shaders) " +
 	"está `chimu help` (y `chimu help <tema>`, `chimu <comando> --help`): siempre está al día. Si no sabés cómo se hace algo, consultalo ahí antes " +
-	"de suponer, de decir que no se puede o de leer el código de Chimu.\n\n"
+	"de suponer, de decir que no se puede o de leer el código de Chimu. **Y puede que Chimu no lo tenga:** si lo que necesitás no está en " +
+	"`chimu help`, no lo inventes ni lo rodees con un parche; decíselo a {persona} (si sos un rol, al orquestador, que se lo pasa) y " +
+	"sugerí cómo sería: el comando, qué haría y para qué lo necesitás. Así se suma a Chimu.\n\n"
