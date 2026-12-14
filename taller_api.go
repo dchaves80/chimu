@@ -104,15 +104,21 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   Example: chimu taller knob ColorMap --flip off
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
                                   [--at X Y Z] [--follow model|camera] [--ambient auto|on|off]
-                                  Naming a light (even the one on) puts it back as it comes: direction, color and
-                                  strength; without a name, the options adjust the light that is on. --intensity
-                                  scales its color (0: off; raising it again brings the color back).
-                                  where the main light comes from (pitch 5: grazing), its color and strength; --at puts
-                                  a point light (torch) somewhere; --follow camera turns it with the view; --ambient:
-                                  see «chimu taller ambient» below. Without a name it adjusts the light that is on. In the
-                                  view, Ctrl+drag moves the light. The state lists every light and how many reach the
-                                  material. Each light brings its environment (below): studio → studio, sun → day,
-                                  dark, lamp and torch → night.
+                                  The test lights: studio (white, from above and to the side), dark (almost black), lamp (from the camera, like a
+                                  helmet lamp), torch (warm point light that flickers with g_Time) and sun (with the
+                                  sky's ambient). Naming a light, even the one already on, puts it back as it comes:
+                                  direction, color and strength. Without a name, the options adjust
+                                  the light that is on:
+                                    --yaw/--pitch   where the main light comes from, in degrees (pitch 5: grazing)
+                                    --color         its color; --intensity scales it (0: off; raising it again
+                                                    brings the color back)
+                                    --at X Y Z      puts a point light (the torch) there; --follow camera turns the
+                                                    light with the view (model: it stays with the model)
+                                    --ambient       see «chimu taller ambient» below
+                                  Example: chimu taller light sun --pitch 5 --intensity 2
+                                  In the view, Ctrl+drag moves the light. The state lists every light and how many
+                                  reach the material. Each light brings its environment (below): studio → studio,
+                                  sun → day, dark, lamp and torch → night.
   chimu taller env [NAME|PATH|off|auto] [--intensity N] [--yaw DEG] [--show on|off] [--reset]     (new, req005)
                                   the environment: what is around the model, for the material to reflect (without
                                   one a metal is black). On by default: the one the light brings. Built-in: studio,
@@ -152,7 +158,10 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
 
 Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
   chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
-  chimu taller graphs             the graphs of the module · graph new NAME [--surface] · graph open NAME
+  chimu taller graphs             the graphs of the module (MatDefs/*.graph.json) and Chimu's examples
+  chimu taller graph new NAME [--surface]   a new graph with only its output node (Output; --surface: Surface).
+                                  Example: chimu taller graph new Muro --surface
+  chimu taller graph open NAME    open a graph of the module or an example (an example opens as a new, unsaved one)
   Two outputs, one per graph:
     Output    the material shines by itself, no light (a gem, a hologram): color, alpha, glow
     Surface   the lights light it, the same light as jME's PBRLighting (a wall, a floor, metal): color (albedo),
