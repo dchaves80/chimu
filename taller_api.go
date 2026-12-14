@@ -40,6 +40,9 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller camera YAW PITCH [DIST]              degrees and meters, around the model
   chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one)
   chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
+  chimu taller scene              a game scene (.j3o) open as model keeps its own materials: lists them
+  chimu taller edit N|NAME        which of the scene's materials the knobs edit (its own values, as the game set them)
+                                  (the game saves a scene with taller/ejemplos/EscenaParaElTaller.java in Chimu's repo)
   chimu taller photo FILE.png     what the lab shows right now (the same frame the person sees)
 
   chimu taller variants K V1 V2 [V3…] [--dir DIR]   one photo per value of knob K (the knob goes back),
@@ -60,6 +63,7 @@ var talSubordenes = map[string]string{
 	"perilla": "perilla", "knob": "perilla", "param": "perilla", "perillas": "estado", "knobs": "estado",
 	"luz": "luz", "light": "luz", "bloom": "bloom", "girar": "girar", "rotate": "girar",
 	"camara": "camara", "camera": "camara", "ligar": "ligar", "bind": "ligar", "variante": "variante", "variant": "variante",
+	"escena": "escena", "scene": "escena", "editar": "editar", "edit": "editar",
 	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
@@ -148,6 +152,11 @@ func (a *App) ordenTaller(o orden) string {
 		}
 		a.cerrarTaller()
 		return "Lab closed (engine stopped)."
+	case "escena":
+		if !vivo || len(a.tal.escena) == 0 {
+			return "No scene open. A scene is a .j3o the game saved with its own materials: chimu taller model taller/escenas/X.j3o (chimu taller models j3o)."
+		}
+		return "scene " + a.tal.modelo + " (● is the one the knobs edit):\n" + a.tal.textoEscena()
 	case "modulos", "materiales", "modelos":
 		if !vivo {
 			a.arrancarTaller(false, actor)
@@ -233,6 +242,15 @@ func (a *App) ordenTaller(o orden) string {
 			t.anotar(actor + ": material → " + nombreMaterial(mt) + " (it was already)")
 		}
 		a.tallerMaterial(mt)
+	case "editar":
+		i := t.parteDe(arg)
+		if len(t.escena) == 0 {
+			return "error: no scene open (chimu taller scene)"
+		}
+		if i < 0 {
+			return "error: the scene has no «" + arg + "» (chimu taller scene)"
+		}
+		a.tallerEditar(i)
 	case "modelo":
 		if arg == "" {
 			return "error: which model? cube, sphere, plane, cylinder, torus or a path (chimu taller models)"
@@ -508,6 +526,10 @@ func (a *App) estadoTaller() string {
 		}
 	}
 	fmt.Fprintf(&b, "model: %s\n", modeloCLI(t.modelo))
+	if len(t.escena) > 0 {
+		p := t.escena[min(t.editando, len(t.escena)-1)]
+		fmt.Fprintf(&b, "scene: %d materials of its own; the knobs edit %s (chimu taller scene)\n", len(t.escena), p.texto())
+	}
 	bl := "off"
 	if t.bloomSi {
 		bl = fmt.Sprintf("%.3g", t.bloomF)

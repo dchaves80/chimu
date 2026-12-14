@@ -116,8 +116,11 @@ type Taller struct {
 	envios    int    // cuántas órdenes se le mandaron al motor
 	nMarca    int64
 	noGuardar bool // una perilla a prueba: no va al JSON ligado
-	pend      map[int64]*pendienteTaller
-	cam       map[string]any // la cámara, como la contó el motor
+	// una escena del juego con sus materiales (taller_escena.go)
+	escena   []parteEscena
+	editando int
+	pend     map[int64]*pendienteTaller
+	cam      map[string]any // la cámara, como la contó el motor
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -429,6 +432,14 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 					break
 				}
 			}
+		}
+	case "escena":
+		t.escenaDesde(ev)
+	case "editando":
+		i, _ := ev["i"].(float64)
+		t.editando = int(i)
+		if t.editando < len(t.escena) {
+			t.pedido = t.escena[t.editando].Def // el de la escena: no es un pedido que no compiló
 		}
 	case "luz":
 		t.luz = s("nombre")
@@ -764,6 +775,7 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 			a.tallerGirar(!t.girar)
 		}
 		a.chipModeloProyecto(in.X, y+60, in.Width)
+		y += a.filaEscena(in.X, y+100, in.Width)
 		a.filaLiga(in.X, y+100, in.Width)
 		y += 140
 		rl.DrawRectangle(int32(in.X), int32(y), int32(in.Width), 1, rl.Color{0xb0, 0x6c, 0xff, 70})

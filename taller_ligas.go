@@ -407,6 +407,10 @@ func (a *App) ligarMaterial() {
 	lg := &t.lg
 	anterior := lg.liga
 	lg.liga, lg.vpop = nil, false
+	if len(t.escena) > 0 { // en una escena mandan los valores que le puso el juego: no se los pisa con el JSON
+		lg.prop, lg.propDe = nil, ""
+		return
+	}
 	for _, l := range leerLigas(t.raiz) {
 		if l.Material == t.material {
 			l := l
@@ -635,8 +639,12 @@ func (a *App) filaLiga(x, y, w float32) {
 		}
 		return
 	}
+	if len(t.escena) > 0 {
+		a.fUIc.Texto(recortar(a.fUIc, "values as the game left them in the scene", w), x, y+4, tenue)
+		return
+	}
 	if len(lg.prop) == 0 {
-		a.fUIc.Texto("knobs only from the .j3md (no JSON of the game matches)", x, y+4, tenue)
+		a.fUIc.Texto(recortar(a.fUIc, "no game JSON has these knobs", w), x, y+4, tenue)
 		return
 	}
 	p := lg.prop[0]
