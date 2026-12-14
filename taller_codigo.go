@@ -336,7 +336,7 @@ func (a *App) dibujarEditorCodigo(r rl.Rectangle) {
 	if boton("APPLY  (Ctrl+S)", verdeUI) {
 		a.aplicarCodigo()
 	}
-	if boton("SAVE AS NEW NODE…", ambarUI) {
+	if tp.Mano == nil && boton("SAVE AS NEW NODE…", ambarUI) {
 		s := ""
 		e.nombre = &s
 	}

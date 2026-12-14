@@ -278,8 +278,7 @@ a1  La solapa: al centro la vista 3D; a un lado perillas, material y
 b1  El grafo se guarda en un archivo propio y el editor genera un .j3md con
     su .vert y .frag comunes de jME. El juego no depende del editor.
 c1  Los shaders escritos a mano se abren como un solo nodo de código, y se
-    pueden ir pasando a nodos de a poco. → David, 2026-12-14: queda afuera;
-    los hechos a mano se tocan por sus perillas y su archivo.
+    pueden ir pasando a nodos de a poco. (David, 2026-12-14: sí, va.)
 d1  La primera versión trae pocos nodos, útiles para Vein Diggers: perillas,
     color, textura, tiempo, degradé, latido, ruido, fresnel, fórmula y
     código GLSL. Más los nodos propios (punto F).

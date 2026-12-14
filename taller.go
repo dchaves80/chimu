@@ -496,6 +496,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 	case "recargado":
 		t.msg, t.codigo = "", ""
 		t.anotar("reloaded: " + s("archivos"))
+		a.manoCambiada(s("archivos"))
 	case "aviso":
 		t.anotar(s("msg"))
 	case "stderr":

@@ -212,6 +212,21 @@ func (a *App) sinGrafo(r rl.Rectangle) {
 		}
 		y += 32
 	}
+	// a la derecha: los materiales escritos a mano, para abrir uno como un nodo
+	if ms := t.materialesAMano(); len(ms) > 0 && r.Width > 760 {
+		mx, my := x+380, r.Y+146
+		a.fUIc.Texto("HAND-WRITTEN → AS ONE NODE", mx, my, tenue)
+		my += 28
+		for _, m := range ms {
+			nom := strings.TrimSuffix(filepath.Base(m), ".j3md")
+			if a.chipTaller(mx, my, 300, "‹› "+nom, false, colorGrupo["Code"]) {
+				if err := a.grafoDeMano(m, ""); err != nil {
+					t.anotar("ERROR " + err.Error())
+				}
+			}
+			my += 32
+		}
+	}
 	y += 10
 	a.fUIc.Texto("EXAMPLES FROM CHIMU", x, y, tenue)
 	y += 28

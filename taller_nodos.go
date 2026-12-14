@@ -45,19 +45,21 @@ type Puerto struct {
 	Nombre string `json:"name"`
 	Tipo   string `json:"type"` // float, vec2, vec3, vec4; en las perillas también color y texture
 	Def    string `json:"default,omitempty"`
+	J3md   string `json:"-"` // en un material a mano: su tipo en el .j3md (Float, Color, Texture2D…)
 }
 
 type TipoNodo struct {
-	ID       string   `json:"id"` // el nombre del archivo, sin .nodo
-	Nombre   string   `json:"name"`
-	Acerca   string   `json:"about,omitempty"`
-	Grupo    string   `json:"group,omitempty"`
-	Entran   []Puerto `json:"in,omitempty"`
-	Params   []Puerto `json:"params,omitempty"`
-	Salen    []Puerto `json:"out,omitempty"`
-	Global   string   `json:"global,omitempty"`
-	Codigo   string   `json:"code"`
-	Origen   string   `json:"origin"` // "chimu" o la ruta en el proyecto
+	ID       string      `json:"id"` // el nombre del archivo, sin .nodo
+	Nombre   string      `json:"name"`
+	Acerca   string      `json:"about,omitempty"`
+	Grupo    string      `json:"group,omitempty"`
+	Entran   []Puerto    `json:"in,omitempty"`
+	Params   []Puerto    `json:"params,omitempty"`
+	Salen    []Puerto    `json:"out,omitempty"`
+	Global   string      `json:"global,omitempty"`
+	Codigo   string      `json:"code"`
+	Origen   string      `json:"origin"` // "chimu" o la ruta en el proyecto
+	Mano     *fuenteMano `json:"-"`      // un material escrito a mano, entero (taller_mano.go)
 	esSalida bool
 }
 
@@ -245,6 +247,7 @@ type Generado struct {
 
 type PerillaGen struct {
 	Nombre, Tipo, Def, Nodo string
+	J3md                    string // de un material a mano: su tipo en el .j3md; su código ya la declara
 }
 
 // rutasMaterial: dónde van los archivos del material «nombre» bajo una carpeta de recursos.
@@ -285,6 +288,10 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	if salida == nil {
 		return nil, fmt.Errorf("the graph has no Output node")
+	}
+	mn, fm, err := manoDelGrafo(g, tipos)
+	if err != nil {
+		return nil, err
 	}
 	// lo que llega a cada entrada
 	entra := map[string]Cable{} // "nodo.entrada" → cable
@@ -356,7 +363,7 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			if v, ok := n.Valores[p.Nombre]; ok {
 				def = v
 			}
-			gen.Perillas = append(gen.Perillas, PerillaGen{nom, p.Tipo, def, n.ID})
+			gen.Perillas = append(gen.Perillas, PerillaGen{nom, p.Tipo, def, n.ID, p.J3md})
 		}
 	}
 
@@ -372,10 +379,35 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	linea("", fmt.Sprintf("// Made by Chimu's shader lab from %s.graph.json: edit the graph, not this file.", g.Nombre))
 	linea("", `#import "Common/ShaderLib/GLSLCompat.glsllib"`)
-	linea("", "uniform float g_Time;\nuniform vec3 g_CameraPosition;\nvarying vec2 texCoord;\nvarying vec3 wNormal;\nvarying vec3 wPosition;")
+	manoIni, manoFin := 0, 0
+	var manoGlow string
+	if fm != nil { // lo que el código a mano ya declara no se vuelve a declarar
+		todo := fm.FragVisto
+		for _, d := range [][2]string{{"uniform float g_Time;", "g_Time"}, {"uniform vec3 g_CameraPosition;", "g_CameraPosition"}, {"varying vec2 texCoord;", "texCoord"}, {"varying vec3 wNormal;", "wNormal"}, {"varying vec3 wPosition;", "wPosition"}} {
+			if !declara(todo, d[1]) {
+				linea("", d[0])
+			}
+		}
+		src := fm.Tec.FragSrc
+		if mn.Codigo != nil {
+			src = *mn.Codigo
+		}
+		manoIni = len(f)
+		linea(mn.ID, fuenteManoFrag(src, "vec3(0.0)"))
+		manoFin = len(f)
+		if fm.Glow != nil {
+			manoGlow = fuenteManoFrag(fm.Glow.FragSrc, "chimuManoColor.rgb")
+		} else {
+			manoGlow = fuenteManoFrag(src, "vec3(0.0)")
+		}
+	} else {
+		linea("", "uniform float g_Time;\nuniform vec3 g_CameraPosition;\nvarying vec2 texCoord;\nvarying vec3 wNormal;\nvarying vec3 wPosition;")
+	}
 	linea("", "#define TIME g_Time\n#define UV texCoord\n#define NORMAL normalize(wNormal)\n#define VIEW normalize(g_CameraPosition - wPosition)\n#define POSITION wPosition")
 	for _, p := range gen.Perillas {
-		linea(p.Nodo, fmt.Sprintf("uniform %s m_%s;", tipoGLSL(p.Tipo), p.Nombre))
+		if p.J3md == "" {
+			linea(p.Nodo, fmt.Sprintf("uniform %s m_%s;", tipoGLSL(p.Tipo), p.Nombre))
+		}
 	}
 	if mini {
 		linea("", "uniform float m_Ver;")
@@ -391,6 +423,11 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	for _, n := range orden {
 		t := tipos[n.Tipo]
 		if t.esSalida {
+			continue
+		}
+		if t.Mano != nil {
+			linea(n.ID, fmt.Sprintf("    // %s · %s\n    vec3 %s_rgb;\n    float %s_alpha;\n    vec3 %s_glow;\n    {\n        chimuMano();\n        %s_rgb = chimuManoColor.rgb;\n        %s_alpha = chimuManoColor.a;\n        %s_glow = CHIMU_MANO_GLOW;\n    }",
+				n.ID, t.Nombre, n.ID, n.ID, n.ID, n.ID, n.ID, n.ID))
 			continue
 		}
 		var b strings.Builder
@@ -434,7 +471,7 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 		linea(n.ID, b.String())
 	}
 	if mini {
-		return terminarMini(g, tipos, gen, f)
+		return terminarMini(g, tipos, gen, f, fm)
 	}
 	t := tipos[salida.Tipo]
 	for _, p := range t.Entran {
@@ -442,27 +479,34 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	cuerpo := f
 	ultima := len(f)
+	cuerpoGlow := cuerpo
+	if fm != nil { // en el de Glow va el .frag de su técnica Glow
+		cuerpoGlow = append(append(append([]string{}, cuerpo[:manoIni]...), strings.Split(manoGlow, "\n")...), cuerpo[manoFin:]...)
+	}
 	gen.Frag = strings.Join(append(append([]string{}, cuerpo...), "    gl_FragColor = vec4(out_color, out_alpha);", "}"), "\n") + "\n"
-	gen.Glow = strings.Join(append(append([]string{}, cuerpo...), "    gl_FragColor = vec4(out_glow, 1.0);", "}"), "\n") + "\n"
+	gen.Glow = strings.Join(append(append([]string{}, cuerpoGlow...), "    gl_FragColor = vec4(out_glow, 1.0);", "}"), "\n") + "\n"
 	gen.LineaNodo[ultima+1] = salida.ID
 
 	// ---- el .vert: lo mismo para todos
 	gen.Vert = vertGrafo
+	if fm != nil {
+		gen.Vert = vertMano(fm.VertSrc, fm.VertVisto)
+	}
 	_, v, fr, gl := rutasMaterial(g.Nombre)
 	var j strings.Builder
 	fmt.Fprintf(&j, "// Made by Chimu's shader lab from %s.graph.json: edit the graph, not this file.\nMaterialDef %s {\n    MaterialParameters {\n", g.Nombre, g.Nombre)
 	j3mdPerillas(&j, gen.Perillas)
 	j.WriteString("    }\n")
-	for _, tec := range []struct{ nombre, frag string }{{"", fr}, {" Glow", gl}} {
-		j3mdTecnica(&j, tec.nombre, v, tec.frag)
-	}
+	tec, tecG := tecnicaDe(fm, false), tecnicaDe(fm, true)
+	j3mdTecnica(&j, "", v, fr, tec)
+	j3mdTecnica(&j, " Glow", v, gl, tecG)
 	j.WriteString("}\n")
 	gen.J3md = j.String()
 	return gen, nil
 }
 
 // terminarMini: el final del shader de las vistas chicas (f: hasta los nodos, sin la salida).
-func terminarMini(g *Grafo, tipos map[string]*TipoNodo, gen *Generado, f []string) (*Generado, error) {
+func terminarMini(g *Grafo, tipos map[string]*TipoNodo, gen *Generado, f []string, fm *fuenteMano) (*Generado, error) {
 	f = append(f, "    vec3 chimuVer = vec3(0.0);")
 	for _, n := range g.Nodos {
 		t := tipos[n.Tipo]
@@ -481,25 +525,89 @@ func terminarMini(g *Grafo, tipos map[string]*TipoNodo, gen *Generado, f []strin
 	fmt.Fprintf(&b, "// Chimu's shader lab: the small views of %s's nodes. Lives only in the lab's working folder.\nMaterialDef %s {\n    MaterialParameters {\n        Float Ver : 0\n", g.Nombre, nom)
 	j3mdPerillas(&b, gen.Perillas)
 	b.WriteString("    }\n")
-	j3mdTecnica(&b, "", v, fr)
+	tec := tecnicaDe(fm, false)
+	tec.Estado = nil // las esferas chicas, sin la mezcla del material (un halo aditivo no se vería)
+	j3mdTecnica(&b, "", v, fr, tec)
 	b.WriteString("}\n")
 	gen.J3md, gen.Vert = b.String(), vertGrafo
+	if fm != nil {
+		gen.Vert = vertMano(fm.VertSrc, fm.VertVisto)
+	}
 	return gen, nil
 }
 
 func j3mdPerillas(j *strings.Builder, ps []PerillaGen) {
 	for _, p := range ps {
 		d := defJ3md(p.Tipo, p.Def)
+		tipo := tipoJ3md(p.Tipo)
+		if p.J3md != "" { // de un material a mano: su tipo, y el valor como venía si no es uno de los nuestros
+			tipo = p.J3md
+			if d == "" {
+				d = strings.TrimSpace(p.Def)
+			}
+		}
 		if d != "" {
 			d = " : " + d
 		}
-		fmt.Fprintf(j, "        %s %s%s\n", tipoJ3md(p.Tipo), p.Nombre, d)
+		fmt.Fprintf(j, "        %s %s%s\n", tipo, p.Nombre, d)
 	}
 }
 
-func j3mdTecnica(j *strings.Builder, nombre, vert, frag string) {
-	fmt.Fprintf(j, "    Technique%s {\n        VertexShader GLSL150 GLSL100 : %s\n        FragmentShader GLSL150 GLSL100 : %s\n", nombre, vert, frag)
-	j.WriteString("        WorldParameters {\n            WorldViewProjectionMatrix\n            WorldMatrix\n            CameraPosition\n            Time\n        }\n    }\n")
+// tecnicaDe: cómo va una técnica del .j3md del grafo; con un material a mano, con sus lenguajes, sus WorldParameters,
+// su Defines y su RenderState (los de su Glow para la de Glow; si no tiene Glow, los de la normal sin RenderState).
+func tecnicaDe(fm *fuenteMano, glow bool) tecnicaMano {
+	world := []string{"WorldViewProjectionMatrix", "WorldMatrix", "CameraPosition", "Time"}
+	if fm == nil {
+		return tecnicaMano{LangV: "GLSL150 GLSL100", LangF: "GLSL150 GLSL100", World: world}
+	}
+	t := fm.Tec
+	if glow {
+		if fm.Glow != nil {
+			t = *fm.Glow
+			t.LangV = fm.Tec.LangV
+		} else {
+			t.Estado = nil
+		}
+	}
+	vistos := map[string]bool{}
+	var w []string
+	for _, x := range append(append([]string{}, world...), t.World...) {
+		if !vistos[x] {
+			vistos[x] = true
+			w = append(w, x)
+		}
+	}
+	t.World = w
+	if t.LangV == "" {
+		t.LangV = "GLSL150 GLSL100"
+	}
+	if t.LangF == "" {
+		t.LangF = t.LangV
+	}
+	return t
+}
+
+func j3mdTecnica(j *strings.Builder, nombre, vert, frag string, t tecnicaMano) {
+	fmt.Fprintf(j, "    Technique%s {\n        VertexShader %s : %s\n        FragmentShader %s : %s\n", nombre, t.LangV, vert, t.LangF, frag)
+	j.WriteString("        WorldParameters {\n")
+	for _, w := range t.World {
+		j.WriteString("            " + w + "\n")
+	}
+	j.WriteString("        }\n")
+	for _, b := range []struct {
+		nombre string
+		ls     []string
+	}{{"Defines", t.Defines}, {"RenderState", t.Estado}} {
+		if len(b.ls) == 0 {
+			continue
+		}
+		j.WriteString("        " + b.nombre + " {\n")
+		for _, l := range b.ls {
+			j.WriteString("            " + l + "\n")
+		}
+		j.WriteString("        }\n")
+	}
+	j.WriteString("    }\n")
 }
 
 const vertGrafo = `// Made by Chimu's shader lab: edit the graph, not this file.
@@ -531,6 +639,9 @@ func puerto(ps []Puerto, nombre string) *Puerto {
 
 // nombrePerilla: la perilla de un param. Con un solo param, el nombre del nodo («knob»); si no, nodo_param.
 func nombrePerilla(n *NodoGrafo, t *TipoNodo, p Puerto) string {
+	if t.Mano != nil { // las de un material a mano se llaman como en su .j3md: su código las usa así
+		return p.Nombre
+	}
 	base := n.Perilla
 	if base == "" {
 		base = strings.ReplaceAll(t.Nombre, " ", "") + strings.TrimLeft(n.ID, "n")
@@ -727,7 +838,9 @@ func escribirGenerado(dir, nombre string, gen *Generado) error {
 func gruposDeNodos(tipos map[string]*TipoNodo) []string {
 	var ids []string
 	for id := range tipos {
-		ids = append(ids, id)
+		if !esMano(id) { // un material a mano entra con «graph from», no desde la paleta
+			ids = append(ids, id)
+		}
 	}
 	orden := map[string]int{"Knobs": 0, "Inputs": 1, "Effects": 2, "Math": 3, "Code": 4, "Output": 9}
 	sort.Slice(ids, func(i, j int) bool {

@@ -45,6 +45,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
 Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
   chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
   chimu taller graphs             the graphs of the module · graph new NAME · graph open NAME
+  chimu taller graph from MatDefs/X.j3md [NAME]   a hand-written material as ONE node of a new graph (NAME:
+                                  XGrafo): its knobs, vertex code, defines and Glow; then wire nodes around it
   chimu taller graph              the open graph: its nodes, values, wires (← from) and knobs
   chimu taller node add TYPE [--knob NAME] [--at X Y]     prints its id (n2, n3…)
   chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
@@ -630,6 +632,9 @@ func (a *App) listaTaller(que, filtro string) string {
 			fmt.Fprintf(&b, "%s%s\n", marca, g)
 		}
 		fmt.Fprintf(&b, "examples from Chimu (graph open NAME brings one in): %s\n", strings.Join(ejemplosDeGrafo(), ", "))
+		if ms := t.materialesAMano(); len(ms) > 0 {
+			fmt.Fprintf(&b, "hand-written materials (graph from J3MD makes one a node): %s\n", strings.Join(ms, ", "))
+		}
 	case "nodos":
 		b.WriteString(t.textoNodos())
 	case "modelos":

@@ -43,12 +43,13 @@ func leerEjemplo(nombre string) (*Grafo, error) {
 }
 
 type estadoGrafo struct {
-	g       *Grafo
-	tipos   map[string]*TipoNodo
-	gen     *Generado
-	err     string // por qué no se pudo generar (un cable que no va, un ciclo…)
-	sucio   bool   // con cambios sin guardar en el juego
-	errNodo string // el nodo del último error de compilación
+	g         *Grafo
+	tipos     map[string]*TipoNodo
+	gen       *Generado
+	err       string // por qué no se pudo generar (un cable que no va, un ciclo…)
+	sucio     bool   // con cambios sin guardar en el juego
+	errNodo   string // el nodo del último error de compilación
+	pendiente *Grafo // uno nuevo ya armado (de un material a mano), que abrirGrafo toma en vez del vacío
 }
 
 // carpetaTrabajo: donde se escribe el shader temporal de este proyecto (fuera del juego).
@@ -88,6 +89,7 @@ func (t *Taller) tiposNodo() map[string]*TipoNodo {
 		for _, e := range errs {
 			t.anotar("ERROR node file " + e.Error())
 		}
+		t.cargarManos()
 	}
 	return t.gr.tipos
 }
@@ -106,6 +108,9 @@ func (a *App) abrirGrafo(nombre string, nuevo bool) error {
 			}
 		}
 		g = &Grafo{Nombre: nombre, Nodos: []NodoGrafo{{ID: "n1", Tipo: "output", X: 640, Y: 220}}}
+		if p := t.gr.pendiente; p != nil && p.Nombre == nombre {
+			g = p
+		}
 	} else {
 		var err error
 		if g, err = leerGrafo(t.archivoGrafo(nombre)); err != nil {
@@ -143,6 +148,7 @@ func (a *App) regenerar(poner bool) {
 	if g == nil {
 		return
 	}
+	t.cargarManos() // un material a mano se lee de nuevo: si se editó su archivo, el grafo lo toma
 	gen, err := generar(g, t.tiposNodo())
 	if err != nil {
 		t.gr.err = err.Error()
@@ -562,6 +568,10 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 			}
 		case "open", "abrir":
 			if err := a.abrirGrafo(arg(2), false); err != nil {
+				return "error: " + err.Error(), false
+			}
+		case "from", "desde", "hand":
+			if err := a.grafoDeMano(arg(2), arg(3)); err != nil {
 				return "error: " + err.Error(), false
 			}
 		case "save", "guardar":
