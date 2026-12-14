@@ -185,10 +185,12 @@ public final class Motor extends SimpleApplication {
         rootNode.addLight(amb);
         rootNode.addLight(sol);
 
+        escucharVolcados(); // antes del primer material: si no compila, hace falta su volcado
         armarSalida(ancho, alto);
         ponerModelo(modelo);
         ponerMaterial(material, params);
         lectorDeOrdenes();
+        vigilar();
         evento("listo", "ancho", ancho, "alto", alto, "shm", shm.toString(),
                 "renderer", String.valueOf(renderer.getCaps().contains(com.jme3.renderer.Caps.OpenGLES30) ? "gles3" : "gl"));
     }
@@ -252,41 +254,68 @@ public final class Motor extends SimpleApplication {
         return p;
     }
 
+    static final String LIGHTING = "Common/MatDefs/Light/Lighting.j3md";
+
+    /** El que se pidió último (aunque no compile): al recargar se lo vuelve a intentar. */
+    private String deseado = "";
+    private Map<String, String> deseadoParams = Map.of();
+
+    private Material materialLighting() {
+        Material m = new Material(assetManager, LIGHTING);
+        m.setBoolean("UseMaterialColors", true);
+        m.setColor("Diffuse", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
+        m.setColor("Ambient", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
+        m.setColor("Specular", ColorRGBA.White);
+        m.setFloat("Shininess", 32f);
+        return m;
+    }
+
     /** Carga el material (un .j3md del proyecto o de jME) con sus perillas y lo precompila con y sin Glow. */
     private void ponerMaterial(String def, Map<String, String> ps) {
+        deseado = def == null ? "" : def;
+        deseadoParams = new LinkedHashMap<>(ps);
         Material nuevo;
         try {
-            if (def == null || def.isEmpty()) {
-                nuevo = new Material(assetManager, "Common/MatDefs/Light/Lighting.j3md");
-                nuevo.setBoolean("UseMaterialColors", true);
-                nuevo.setColor("Diffuse", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
-                nuevo.setColor("Ambient", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
-                nuevo.setColor("Specular", ColorRGBA.White);
-                nuevo.setFloat("Shininess", 32f);
-            } else {
-                nuevo = new Material(assetManager, def);
-            }
+            nuevo = deseado.isEmpty() ? materialLighting() : new Material(assetManager, deseado);
             for (var e : ps.entrySet()) ponerParam(nuevo, e.getKey(), e.getValue());
-            Material viejo = geo.getMaterial();
-            geo.setMaterial(nuevo);
-            try {
-                precompilar(nuevo);
-            } catch (Exception ex) {
-                if (viejo != null) geo.setMaterial(viejo);
-                throw ex;
-            }
         } catch (Exception ex) {
-            evento("error", "msg", "el material no compila: " + ex.getMessage(), "material", def);
-            // sigue el último que andaba; si no había ninguno (el primero), el de luces de jME
-            if (geo.getMaterial() == null || geo.getMaterial().getMaterialDef().getAssetName().equals(def)) {
-                if (def != null && !def.isEmpty()) ponerMaterial("", Map.of());
-            }
+            fallo(ex, deseado);
             return;
         }
-        mat = geo.getMaterial();
-        material = def == null ? "" : def;
-        evento("material", "def", material.isEmpty() ? "Common/MatDefs/Light/Lighting.j3md" : material);
+        probar(nuevo);
+    }
+
+    /**
+     * Pone el material en el modelo si compila. Si no, avisa el error (con el archivo y la línea) y sigue el último
+     * que andaba; si no había ninguno, el de luces de jME.
+     */
+    private boolean probar(Material nuevo) {
+        Material viejo = geo.getMaterial();
+        geo.setMaterial(nuevo);
+        volcado = null;
+        try {
+            precompilar(nuevo);
+        } catch (Exception ex) {
+            geo.setMaterial(viejo != null ? viejo : materialLighting());
+            fallo(ex, nuevo.getMaterialDef().getAssetName());
+            if (viejo == null) { mat = geo.getMaterial(); material = LIGHTING; evento("material", "def", LIGHTING); avisarPerillas(); }
+            return false;
+        }
+        mat = nuevo;
+        material = nuevo.getMaterialDef().getAssetName();
+        evento("material", "def", material);
         avisarPerillas();
+        return true;
+    }
+
+    private void fallo(Exception ex, String def) {
+        Map<String, Object> e = new LinkedHashMap<>(ErrorDeShader.de(ex, volcado, recursos));
+        e.put("material", def);
+        e.put("msg", ex.getMessage() == null ? ex.toString() : ex.getMessage().trim());
+        Object[] kv = new Object[e.size() * 2];
+        int i = 0;
+        for (var x : e.entrySet()) { kv[i++] = x.getKey(); kv[i++] = x.getValue(); }
+        evento("error", kv);
     }
 
     /**
@@ -300,6 +329,103 @@ public final class Motor extends SimpleApplication {
             renderManager.preloadScene(geo);
         }
         m.selectTechnique("Default", renderManager);
+    }
+
+    // ---------- la recarga en vivo ----------
+
+    /** El último «Bad compile of:» que dejó jME en su registro: el shader entero, numerado, con sus #import adentro. */
+    private volatile String volcado;
+    private volatile long recargarEn; // nanoTime; 0: nada
+    private final java.util.Set<String> cambiados = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private void escucharVolcados() {
+        var h = new java.util.logging.Handler() {
+            @Override public void publish(java.util.logging.LogRecord r) {
+                if (r.getMessage() != null && r.getMessage().startsWith("Bad compile of:") && r.getParameters() != null
+                        && r.getParameters().length > 0) volcado = String.valueOf(r.getParameters()[0]);
+            }
+            @Override public void flush() { }
+            @Override public void close() { }
+        };
+        java.util.logging.Logger.getLogger("com.jme3.renderer.opengl.GLRenderer").addHandler(h);
+    }
+
+    /** Vigila las carpetas de recursos: al guardar un shader, un .j3md o una textura, se recarga el material. */
+    private void vigilar() {
+        if (recursos.isEmpty()) return;
+        Thread t = new Thread(() -> {
+            try (var ws = java.nio.file.FileSystems.getDefault().newWatchService()) {
+                Map<java.nio.file.WatchKey, Path> dirs = new java.util.HashMap<>();
+                for (Path r : recursos) registrar(ws, r, dirs);
+                while (true) {
+                    var k = ws.take();
+                    Path dir = dirs.get(k);
+                    for (var ev : k.pollEvents()) {
+                        if (!(ev.context() instanceof Path nombre) || dir == null) continue;
+                        Path p = dir.resolve(nombre);
+                        if (ev.kind() == java.nio.file.StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(p)) {
+                            registrar(ws, p, dirs);
+                            continue;
+                        }
+                        String n = nombre.toString().toLowerCase();
+                        if (n.matches(".*\\.(frag|vert|glsl|glsllib|j3md|j3m|png|jpg|jpeg|tga|dds|ktx|hdr)$")) {
+                            cambiados.add(relativo(p));
+                            recargarEn = System.nanoTime() + 150_000_000L; // los editores guardan en varios pasos
+                        }
+                    }
+                    if (!k.reset()) dirs.remove(k);
+                }
+            } catch (Exception e) {
+                evento("aviso", "msg", "no puedo vigilar los recursos: " + e.getMessage());
+            }
+        }, "vigia");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void registrar(java.nio.file.WatchService ws, Path raiz, Map<java.nio.file.WatchKey, Path> dirs) throws java.io.IOException {
+        try (var st = Files.walk(raiz)) {
+            for (Path d : (Iterable<Path>) st.filter(Files::isDirectory)::iterator) {
+                dirs.put(d.register(ws, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
+                        java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY, java.nio.file.StandardWatchEventKinds.ENTRY_DELETE), d);
+            }
+        }
+    }
+
+    private String relativo(Path p) {
+        for (Path r : recursos) if (p.startsWith(r)) return r.relativize(p).toString().replace('\\', '/');
+        return p.toString();
+    }
+
+    /** Rearma el material desde cero (sin caché) con las perillas que tiene ahora; si no compila, sigue el anterior. */
+    private void recargar() {
+        var lista = new ArrayList<>(cambiados);
+        cambiados.clear();
+        java.util.Collections.sort(lista);
+        assetManager.clearCache();
+        String que = String.join(", ", lista);
+        // si lo que se pidió no compilaba, se lo vuelve a intentar con sus perillas
+        if (!deseado.equals(material) && !(deseado.isEmpty() && material.equals(LIGHTING))) {
+            Map<String, String> ps = deseadoParams;
+            String d = deseado;
+            ponerMaterial(d, ps);
+            if (mat != null && mat.getMaterialDef().getAssetName().equals(d)) evento("recargado", "archivos", que);
+            return;
+        }
+        Material nuevo;
+        try {
+            nuevo = new Material(assetManager, material);
+            for (MatParam p : mat.getParams()) {
+                if (nuevo.getMaterialDef().getMaterialParam(p.getName()) == null) continue; // la perilla ya no está
+                Object v = p.getValue();
+                if (v instanceof com.jme3.texture.Texture tx && tx.getKey() instanceof com.jme3.asset.TextureKey tk) v = assetManager.loadTexture(tk);
+                nuevo.setParam(p.getName(), p.getVarType(), v);
+            }
+        } catch (Exception ex) {
+            fallo(ex, material);
+            return;
+        }
+        if (probar(nuevo)) evento("recargado", "archivos", que);
     }
 
     // ---------- las perillas ----------
@@ -469,6 +595,10 @@ public final class Motor extends SimpleApplication {
 
     @Override
     public void simpleUpdate(float tpf) {
+        if (recargarEn != 0 && System.nanoTime() > recargarEn) { // también en pausa: el agente trabaja sin solapa
+            recargarEn = 0;
+            recargar();
+        }
         if (pausa) {
             try { Thread.sleep(50); } catch (InterruptedException ignored) { }
             return;

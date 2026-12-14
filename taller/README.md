@@ -65,7 +65,8 @@ Lo que quedó probado de paso:
 - Lista de materiales del proyecto; elegir uno.
 - Elegir el modelo: primitivas y cualquier modelo del proyecto (`.glb`, `.gltf`, `.j3o`).
 - Luces de prueba (a oscuras, lámpara desde la cámara, antorcha, sol con cielo) y bloom prendido o apagado.
-- Recarga en vivo al guardar un shader, un `.j3md`, una textura o un modelo. Si no compila: el error en su archivo y línea, y sigue el último que andaba.
+- [x] **Recarga en vivo** (2026-12-13): el motor vigila las carpetas de recursos; al guardar un `.frag`, `.vert`, `.glsllib`, `.j3md` o una textura, rearma el material sin caché y con las perillas que tenía. Si no compila: el error en **su archivo y su línea** (también dentro de un `#import`; se lleva desde el «Bad compile» de jME, que marca cada import), con la línea de código, y sigue el último que andaba. Si el material pedido no compilaba desde el principio, se lo vuelve a intentar en cada guardado. Probado rompiendo `Gema.frag` (línea 21) y `Gema.glsllib` (línea 5) en una copia.
+- Recarga al cambiar un modelo del proyecto (va con los modelos).
 - Perillas ligadas a un JSON del juego (como `gemas_brillo.json`), guardando solo esas claves.
 
 **Cuándo está:** se abre Vein Diggers (`pruebas/poc8`) y muestra sus materiales (Terreno, Fosforo, FosforoMundo, Haz, Cielo, Gema, Halo) igual que el juego, y se abre un ejemplo de jME sin adaptador. Al romper un shader se ve el error en su línea y sigue el anterior.

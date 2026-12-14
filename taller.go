@@ -59,6 +59,8 @@ type Taller struct {
 	recursos string
 	mats     []string // .j3md del proyecto, más Lighting de jME
 	material string
+	pedido   string // el material que se pidió último (si no compila, el motor muestra otro)
+	codigo   string // la línea de código del último error de shader
 	modelo   string
 	girar    bool
 	pausado  bool
@@ -174,6 +176,7 @@ func (a *App) abrirTaller() {
 	t.recursos = recursosJME(a.proy)
 	t.mats = materialesDe(t.recursos)
 	t.material = talLighting
+	defer func() { t.pedido = t.material }()
 	if t.recursos != "" && fileExists(filepath.Join(t.recursos, "MatDefs", "Gema.j3md")) {
 		t.material = "MatDefs/Gema.j3md"
 	}
@@ -354,7 +357,9 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.modelo = s("nombre")
 	case "material":
 		t.material = s("def")
-		t.msg = ""
+		if t.material == t.pedido { // si es el de luces porque el pedido no compiló, el error sigue a la vista
+			t.msg, t.codigo = "", ""
+		}
 		t.anotar("material compiled: " + nombreMaterial(t.material))
 	case "perillas":
 		t.perillasDesde(ev)
@@ -369,11 +374,20 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.msg = ""
 		}
 	case "error":
-		t.msg = s("msg")
+		t.msg, t.codigo = s("msg"), ""
+		if arch := s("archivo"); arch != "" && f("linea") > 0 { // un shader que no compila: el archivo y la línea
+			t.msg = fmt.Sprintf("%s:%d  %s", arch, int(f("linea")), s("detalle"))
+			t.codigo = s("texto")
+		}
 		t.anotar("ERROR " + t.msg)
 		if b, _ := ev["fatal"].(bool); b {
 			t.estado = "error"
 		}
+	case "recargado":
+		t.msg, t.codigo = "", ""
+		t.anotar("reloaded: " + s("archivos"))
+	case "aviso":
+		t.anotar(s("msg"))
 	case "stderr":
 		l := s("l")
 		t.errores = append(t.errores, l)
@@ -538,6 +552,7 @@ func (a *App) tallerMaterial(m string) {
 	if ps := talMuestras[m]; ps != nil {
 		o["params"] = ps
 	}
+	t.pedido = m
 	t.enviar(o)
 	t.anotar("you: material → " + nombreMaterial(m))
 }
@@ -697,11 +712,28 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 			}
 		}
 	} else if t.msg != "" {
+		// arriba de la vista: qué no compila, y que se sigue viendo el último que andaba
 		ls := acomodar(a.fUIc, t.msg, r.Width-40)
-		h := float32(len(ls))*22 + 16
-		rl.DrawRectangleRec(rl.Rectangle{X: r.X, Y: r.Y + r.Height - h, Width: r.Width, Height: h}, rl.Color{40, 0, 12, 230})
-		for i, l := range ls {
-			a.fUIc.Texto(l, r.X+20, r.Y+r.Height-h+8+float32(i)*22, rojoNeon)
+		cod := []string{}
+		if t.codigo != "" {
+			cod = acomodar(a.fUIc, "› "+t.codigo, r.Width-40)
+		}
+		h := float32(len(ls)+len(cod))*22 + 46
+		rl.DrawRectangleRec(rl.Rectangle{X: r.X, Y: r.Y, Width: r.Width, Height: h}, rl.Color{40, 0, 12, 235})
+		rl.DrawRectangle(int32(r.X), int32(r.Y+h-2), int32(r.Width), 2, rojoNeon)
+		tit := "DOES NOT COMPILE · showing the last version that worked"
+		if t.material != t.pedido && t.pedido != "" {
+			tit = "DOES NOT COMPILE · showing " + nombreMaterial(t.material) + " until it does"
+		}
+		a.fUI.Texto(tit, r.X+20, r.Y+8, rojoNeon)
+		y := r.Y + 38
+		for _, l := range ls {
+			a.fUIc.Texto(l, r.X+20, y, textoUI)
+			y += 22
+		}
+		for _, l := range cod {
+			a.fUIc.Texto(l, r.X+20, y, ambarUI)
+			y += 22
 		}
 	}
 	// el mouse
