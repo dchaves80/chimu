@@ -30,8 +30,9 @@ type sesionTaller struct {
 	BloomF    float64                   `json:"bloom_fuerza,omitempty"`
 	Girar     bool                      `json:"girar"`
 	Camara    map[string]any            `json:"camara,omitempty"`
-	Camaras   map[string]map[string]any `json:"camaras,omitempty"` // las vistas con nombre (camera save NAME)
-	Entorno   *sesionEntorno            `json:"entorno,omitempty"` // req005
+	Camaras   map[string]map[string]any `json:"camaras,omitempty"`  // las vistas con nombre (camera save NAME)
+	Entorno   *sesionEntorno            `json:"entorno,omitempty"`  // req005
+	Ambiente  string                    `json:"ambiente,omitempty"` // auto · on · off (auto no se escribe)
 }
 
 func rutaSesion(raiz string) string { return filepath.Join(raiz, "taller", "sesion.json") }
@@ -52,6 +53,9 @@ func leerSesion(raiz string) *sesionTaller {
 func (t *Taller) sesionAhora() sesionTaller {
 	s := sesionTaller{Modulo: filepath.ToSlash(rel(t.raiz, t.mod.Dir)), Material: t.pedido, Modelo: t.modelo, Luz: t.luz,
 		LuzAjuste: t.luzAj, Girar: t.girar, Camaras: t.camaras, Entorno: t.sesionEntorno()}
+	if t.ambModo != "auto" {
+		s.Ambiente = t.ambModo
+	}
 	if t.mod.Dir == "" {
 		s.Modulo = ""
 	}
@@ -134,9 +138,16 @@ func (a *App) sesionAlEstarListo() {
 	if s == nil {
 		return
 	}
-	if v, ok := s.LuzAjuste["entorno"]; ok { // antes de req005, la luz ambiente se llamaba «entorno»
-		delete(s.LuzAjuste, "entorno")
-		s.LuzAjuste["ambiente"] = v
+	for _, k := range []string{"entorno", "ambiente"} { // antes, la ambiente iba con la luz («entorno»: antes de req005)
+		if v, ok := s.LuzAjuste[k]; ok {
+			delete(s.LuzAjuste, k)
+			if si, ok := v.(bool); ok && !si && s.Ambiente == "" {
+				s.Ambiente = "off"
+			}
+		}
+	}
+	if s.Ambiente != "" && s.Ambiente != "auto" {
+		t.enviar(map[string]any{"cmd": "luz_ajuste", "ambiente": s.Ambiente})
 	}
 	if len(s.LuzAjuste) > 0 {
 		o := map[string]any{"cmd": "luz_ajuste"}
@@ -252,6 +263,8 @@ func (t *Taller) lucesDesde(ev map[string]any) {
 		t.llegan = int(n)
 	}
 	t.ambiente, _ = ev["ambiente"].(bool)
+	t.ambModo, _ = ev["ambiente_modo"].(string)
+	t.ambF, _ = ev["ambiente_f"].(float64)
 }
 
 // textoLuces: qué luces hay y cuántas le llegan al material, para el estado.
@@ -268,11 +281,8 @@ func (t *Taller) textoLuces() string {
 	case t.sinLuces:
 		fmt.Fprintf(&b, "  the material does not use jME lights (LightMode %s): it gets 0; it lights itself with its knobs\n", modo)
 	default:
-		fmt.Fprintf(&b, "  the material takes jME lights (LightMode %s): %d reach it", modo, t.llegan)
-		if !t.ambiente {
-			b.WriteString(" · ambient light off (ambient off)")
-		}
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "  the material takes jME lights (LightMode %s): %d reach it\n", modo, t.llegan)
+		b.WriteString(t.textoAmbiente())
 	}
 	sig := "the model (still when the camera turns)"
 	if t.luzSigue == "camara" {
@@ -356,11 +366,14 @@ func ajusteDeLuz(args []string) (map[string]any, error) {
 		case "--ambient", "--ambiente":
 			var v string
 			if v, err = sig(); err == nil {
-				si, ok := siNo(v)
-				if !ok {
-					return nil, fmt.Errorf("--ambient on|off")
+				m := strings.ToLower(v)
+				if si, ok := siNo(m); ok {
+					m = map[bool]string{true: "on", false: "off"}[si]
 				}
-				o["ambiente"] = si
+				if m != "auto" && m != "on" && m != "off" {
+					return nil, fmt.Errorf("--ambient auto|on|off")
+				}
+				o["ambiente"] = m
 			}
 		case "--env":
 			return nil, fmt.Errorf("--env is now --ambient on|off (the ambient light); the environment is «chimu taller env»")
@@ -403,6 +416,22 @@ func (a *App) ordenCamara(args []string) (string, error) {
 			c["orto"] = true
 		case x == "--persp" || x == "--perspective":
 			c["orto"] = false
+		case x == "rm" || x == "delete" || x == "forget" || x == "borrar":
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("camera rm NAME")
+			}
+			n := args[i+1]
+			if _, ok := t.camaras[n]; !ok {
+				nombres := []string{}
+				for k := range t.camaras {
+					nombres = append(nombres, k)
+				}
+				sort.Strings(nombres)
+				return "", fmt.Errorf("no saved camera «%s» (saved: %s)", n, strings.Join(nombres, ", "))
+			}
+			delete(t.camaras, n)
+			t.anotar(t.yo() + ": camera «" + n + "» deleted")
+			return "", nil
 		case x == "save" || x == "guardar":
 			if i+1 >= len(args) {
 				return "", fmt.Errorf("camera save NAME")
@@ -437,7 +466,7 @@ func (a *App) ordenCamara(args []string) (string, error) {
 					nombres = append(nombres, k)
 				}
 				sort.Strings(nombres)
-				return "", fmt.Errorf("camera YAW PITCH [DIST] [--at X Y Z] [--ortho] · front|back|left|right|top · save NAME · a saved one (%s)", strings.Join(nombres, ", "))
+				return "", fmt.Errorf("camera YAW PITCH [DIST] [--at X Y Z] [--ortho] · front|back|left|right|top · save NAME · rm NAME · a saved one (%s)", strings.Join(nombres, ", "))
 			}
 			nums = append(nums, f)
 		}

@@ -117,6 +117,13 @@ public final class Motor extends SimpleApplication {
     private ColorRGBA luzColor;
     private Vector3f luzEn;
     private boolean luzCamara, ambiente = true;
+    /**
+     * La luz ambiente (req005, lo vio Shaders): en jME multiplica todo lo que da la sonda del entorno, así que con
+     * el entorno prendido la ambiente tenue de cada luz (0,26 en estudio) dejaba los reflejos al 26 %.
+     * auto: apagada mientras el entorno le llega al material (él da la luz de alrededor); prendida si no le llega
+     * (Lighting, un shader a mano que no lee la sonda). on / off: siempre. No cambia al cambiar de luz.
+     */
+    private String ambModo = "auto";
     // el entorno (req005): lo que hay alrededor, con su sonda para los reflejos; prendido, el que trae la luz
     private boolean envSi = true, envAuto = true, envFondo = true;
     private String envNombre = "estudio";
@@ -328,7 +335,6 @@ public final class Motor extends SimpleApplication {
         luzColor = null;
         luzEn = null;
         luzCamara = false;
-        ambiente = true;
         for (var l : luces) rootNode.addLight(l);
         viewPort.setBackgroundColor(fondo);
         fondoLuz = fondo;
@@ -340,6 +346,7 @@ public final class Motor extends SimpleApplication {
             ponerEntorno(true, true, Entornos.deLaLuz(nombre), envFuerza, envGiro, envFondo);
         }
         luzDelEntorno = nombre;
+        aplicarAmbiente();
     }
 
     /** Si el material usa las luces de jME (si no, la luz de prueba no le cambia nada: la trae en sus perillas). */
@@ -526,6 +533,7 @@ public final class Motor extends SimpleApplication {
         avisarPerillas();
         avisarDefines();
         avisarEntorno();
+        aplicarAmbiente(); // otro material: puede que el entorno le llegue o no
         return true;
     }
 
@@ -1268,9 +1276,12 @@ public final class Motor extends SimpleApplication {
         if (o.has("color")) { luzColor = color(o.get("color").getAsString()); }
         if (o.has("at")) { var a = o.getAsJsonArray("at"); luzEn = new Vector3f(a.get(0).getAsFloat(), a.get(1).getAsFloat(), a.get(2).getAsFloat()); }
         if (o.has("sigue")) luzCamara = o.get("sigue").getAsString().equals("camara");
-        if (o.has("ambiente")) {
-            ambiente = o.get("ambiente").getAsBoolean();
-            for (var l : luces) if (l instanceof AmbientLight) l.setEnabled(ambiente);
+        if (o.has("ambiente")) { // auto | on | off (una sesión vieja: true / false)
+            var v = o.get("ambiente").getAsJsonPrimitive();
+            String m = v.isBoolean() ? (v.getAsBoolean() ? "auto" : "off") : v.getAsString();
+            if (!List.of("auto", "on", "off").contains(m)) throw new IllegalArgumentException("ambient is auto, on or off");
+            ambModo = m;
+            aplicarAmbiente();
         }
         var p = luzPrincipal();
         if (p == null && (o.has("yaw") || o.has("pitch") || o.has("at"))) {
@@ -1336,7 +1347,7 @@ public final class Motor extends SimpleApplication {
             if (x instanceof com.jme3.light.PointLight pl && pl.getRadius() > 0 && pl.getPosition().distance(Vector3f.ZERO) > pl.getRadius() + radio) continue;
             llegan++;
         }
-        evento("luces", "lista", l, "sigue", luzCamara ? "camara" : "modelo", "ambiente", ambiente,
+        evento("luces", "lista", l, "sigue", luzCamara ? "camara" : "modelo", "ambiente", ambiente, "ambiente_modo", ambModo, "ambiente_f", r3(fuerzaAmbiente()),
                 "yaw", luzYaw, "pitch", luzPitch, "llegan", llegan);
     }
 
@@ -1410,6 +1421,21 @@ public final class Motor extends SimpleApplication {
         }
         envMs = (System.nanoTime() - t0) / 1_000_000;
         avisarEntorno();
+        aplicarAmbiente();
+    }
+
+    /** Prende o apaga la luz ambiente según su modo (ver ambModo) y lo cuenta. */
+    private void aplicarAmbiente() {
+        boolean llega = "si".equals(llegaEntorno());
+        ambiente = ambModo.equals("on") || (ambModo.equals("auto") && !llega);
+        for (var l : luces) if (l instanceof AmbientLight) l.setEnabled(ambiente);
+        avisarLuces();
+    }
+
+    /** La intensidad de la luz ambiente de la luz puesta (su componente mayor), prendida o no. */
+    private float fuerzaAmbiente() {
+        for (var l : luces) if (l instanceof AmbientLight a) { ColorRGBA c = a.getColor(); return Math.max(c.r, Math.max(c.g, c.b)); }
+        return 0f;
     }
 
     private void quitarEntorno() {

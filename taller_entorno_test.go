@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,13 +33,25 @@ func TestOrdenEntorno(t *testing.T) {
 	if o, _ := tl.ordenEntorno([]string{"--reset"}); o["reset"] != true {
 		t.Error(o)
 	}
-	for _, mal := range []string{"marte", "cielos/no.hdr", "x.exr", "x.tga", "--intensity 9", "--yaw", "--show maybe", "studio night", "--nada"} {
+	for _, mal := range []string{"marte", "cielos/no.hdr", "x.exr", "x.tga", "--intensity 9", "--yaw", "--yaw 400", "--show maybe", "studio night", "--nada"} {
 		if _, err := tl.ordenEntorno(strings.Fields(mal)); err == nil {
 			t.Error("must refuse:", mal)
 		}
 	}
-	if !strings.Contains(tl.listaEntornos(), "cielos/patio.hdr") {
-		t.Error("the project's .hdr must be listed")
+	// una .png con forma de entorno se lista; una textura cuadrada, no
+	png2 := func(n string, w, h int) {
+		f, _ := os.Create(filepath.Join(dir, "cielos", n))
+		png.Encode(f, image.NewNRGBA(image.Rect(0, 0, w, h)))
+		f.Close()
+	}
+	png2("calle.png", 512, 256)
+	png2("ladrillo.png", 256, 256)
+	l := tl.listaEntornos()
+	if !strings.Contains(l, "cielos/patio.hdr") || !strings.Contains(l, "cielos/calle.png") || strings.Contains(l, "ladrillo.png") {
+		t.Error("the project's .hdr and 2:1 images must be listed, square textures not:\n" + l)
+	}
+	if o, err := tl.ordenEntorno([]string{"--yaw", "-90"}); err != nil || o["giro"] != -90.0 {
+		t.Error(o, err)
 	}
 }
 

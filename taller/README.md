@@ -157,7 +157,12 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
   - Con la sesión; en el encabezado de la hoja; dentro de cada PNG (bloque tEXt «chimu-taller»), y `compare`
     avisa si dos fotos tienen otro entorno u otra luz. La antorcha titila con el reloj de los shaders (con
     `--time` queda quieta).
-  - La luz ambiente se llama ahora `ambient on|off` / `light --ambient` (era `env on|off`).
+  - La luz ambiente se llama ahora `ambient auto|on|off` / `light --ambient` (era `env on|off`).
+  - Segunda vuelta (lo que vio Shaders): jME multiplica el entorno por la luz ambiente, así que con la de estudio
+    (0,26) los reflejos quedaban al 26 %. `ambient auto` (por defecto) la apaga mientras el entorno le llega al
+    material y la deja si no; no cambia con la luz, va en la sesión, y el estado avisa cuánto baja el entorno si
+    está prendida. Además: `camera rm NAME`, `env --yaw` de -360 a 360 (fuera, error) y las `.png`/`.jpg` 2:1
+    del proyecto en la lista de entornos. La sesión se guarda al terminar cada orden y al cerrar el taller.
 
 ### Ideas para más adelante
 - **Un banco de shaders** (David, 2026-12-14: «me gustaría mucho, después lo vemos»). Sin definir todavía.

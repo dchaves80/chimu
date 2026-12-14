@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image"
+	_ "image/jpeg"
 	"image/png"
 	"io/fs"
 	"os"
@@ -148,8 +149,17 @@ func (t *Taller) entornosDelProyecto() []string {
 			}
 			return nil
 		}
-		if strings.EqualFold(filepath.Ext(p), ".hdr") {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".hdr":
 			out = append(out, filepath.ToSlash(rel(t.raiz, p)))
+		case ".png", ".jpg", ".jpeg": // las que tienen forma de entorno: el doble de anchas que de altas
+			if f, err := os.Open(p); err == nil {
+				c, _, err := image.DecodeConfig(f)
+				f.Close()
+				if err == nil && c.Width >= 256 && abs(c.Width-2*c.Height) <= 2 {
+					out = append(out, filepath.ToSlash(rel(t.raiz, p)))
+				}
+			}
 		}
 		return nil
 	})
@@ -194,9 +204,9 @@ func (t *Taller) listaEntornos() string {
 		fmt.Fprintf(&b, "  %s %-9s %s\n", m, talCLIEntorno[n], desc[n])
 	}
 	ps := t.entornosDelProyecto()
-	b.WriteString("\nThe project's (.hdr; a .png/.jpg works by its path too):\n")
+	b.WriteString("\nThe project's (.hdr, and .png/.jpg twice as wide as tall — a texture of that shape shows too):\n")
 	if len(ps) == 0 {
-		b.WriteString("  (none: put an equirectangular .hdr in the project, twice as wide as tall)\n")
+		b.WriteString("  (none: put an equirectangular image in the project, twice as wide as tall)\n")
 	}
 	for _, p := range ps {
 		m := " "
@@ -239,8 +249,8 @@ func (t *Taller) ordenEntorno(args []string) (map[string]any, error) {
 				return nil, err
 			}
 			f, err := strconv.ParseFloat(v, 64)
-			if err != nil {
-				return nil, fmt.Errorf("--yaw is degrees around the vertical (0 to 360)")
+			if err != nil || f < -360 || f > 360 {
+				return nil, fmt.Errorf("--yaw is degrees around the vertical, from -360 to 360 (-90 is the same as 270)")
 			}
 			o["giro"] = f
 		case "--show", "--fondo", "--mostrar":
@@ -355,7 +365,8 @@ around (the sky, the floor, the walls). Without an environment a metal is black 
 what you see is what it reflects) and wet or polished things go darker instead of shinier. The lab always opens
 with one: the one the light brings.
 
-  chimu taller env                     list them (Chimu's and the project's .hdr), mark the one on, and say its
+  chimu taller env                     list them (Chimu's, the project's .hdr and its .png/.jpg twice as wide as
+                                       tall — a texture of that shape shows too), mark the one on, and say its
                                        intensity, yaw, if it shows in the background and if it came with the light
   chimu taller env NAME                put one: studio, day, overcast, sunset, interior, night (Spanish names too:
                                        estudio, dia, nublado, atardecer, noche). Example: chimu taller env overcast
@@ -367,8 +378,8 @@ with one: the one the light brings.
                                        no probe). It stays off when you change the light
   chimu taller env auto                back to the one the light brings (also: env on)
   chimu taller env --intensity N       how much light it gives: 0 to 8, default 1 (it scales the background too)
-  chimu taller env --yaw DEG           turn it around the vertical, in degrees (default 0): the reflections move,
-                                       the model, the camera and the light do not
+  chimu taller env --yaw DEG           turn it around the vertical, in degrees from -360 to 360 (default 0;
+                                       -90 is 270): the reflections move, the model, the camera and the light do not
   chimu taller env --show on|off       see it as the background or not (default on). Off: the flat background of the
                                        light, but it still lights and reflects
   chimu taller env --reset             intensity 1, yaw 0, shown
@@ -377,6 +388,11 @@ with one: the one the light brings.
 What each light brings: studio → studio · sun → day · dark, lamp and torch → night. Choosing a light puts its
 environment; «env NAME» after it changes only the environment, and it stays until another light is chosen.
 Intensity, yaw and show stay when the environment changes.
+
+The ambient light: each light brings a faint flat one (studio × 0.26…), and jME multiplies everything the
+environment gives by it. So with «chimu taller ambient auto» (the default) it is off while the environment
+reaches the material, and on when it does not (those materials still need it). «ambient on» keeps it on: the
+state then warns that it lowers the environment, and to how much (studio: 26 %). It stays when the light changes.
 
 What it answers: what was set, like «SHADERS: env → OVERCAST · × 1 · yaw 90° · shown». The state («chimu taller»)
 says which one is on, if it is ready, and IF IT REACHES THE MATERIAL:
@@ -495,4 +511,32 @@ func campoNota(nota, k string) string {
 		}
 	}
 	return ""
+}
+
+// textoAmbiente: la luz ambiente para el estado; si le está bajando la fuerza al entorno, cuánto.
+func (t *Taller) textoAmbiente() string {
+	modo := t.ambModo
+	if modo == "" {
+		modo = "auto"
+	}
+	llega := t.env.Si && t.env.Llega == "si"
+	switch {
+	case t.ambiente && llega:
+		return fmt.Sprintf("  WARNING ambient light on (ambient %s, × %g): jME multiplies the environment's light by it, so on this\n"+
+			"  material the reflections and the light from around are at %.0f %%. «chimu taller ambient auto» turns it off\n"+
+			"  while the environment reaches the material\n", modo, t.ambF, t.ambF*100)
+	case t.ambiente:
+		return fmt.Sprintf("  ambient light on (ambient %s, × %g)\n", modo, t.ambF)
+	case modo == "auto" && llega:
+		return "  ambient light off (ambient auto): the environment gives the light from around on this material\n"
+	default:
+		return fmt.Sprintf("  ambient light off (ambient %s)\n", modo)
+	}
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }

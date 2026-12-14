@@ -47,7 +47,7 @@ func TestAjusteDeLuz(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o["yaw"] != 40.0 || o["pitch"] != 5.0 || o["color"] != "#fff2d9ff" || o["fuerza"] != 2.0 || o["sigue"] != "camara" || o["ambiente"] != false {
+	if o["yaw"] != 40.0 || o["pitch"] != 5.0 || o["color"] != "#fff2d9ff" || o["fuerza"] != 2.0 || o["sigue"] != "camara" || o["ambiente"] != "off" {
 		t.Error(o)
 	}
 	if at := o["at"].([]float64); len(at) != 3 || at[2] != 3 {

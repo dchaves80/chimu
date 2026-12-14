@@ -260,3 +260,28 @@ figura arriba de todo en `chimu taller --help`.
   tiene que leer la sonda; eso le toca al equipo.
 - **El bloom:** está en modo Objects, así que solo brillan los objetos con técnica Glow; el cielo de fondo no
   brilla. No se midió con un material que brille.
+
+---
+
+## Segunda vuelta (2026-12-14): lo que encontró Shaders al usarlo
+
+- **La sesión no guardaba lo último si se cerraba enseguida** (entorno, cámara, luz). Ahora se guarda al
+  terminar cada orden y al cerrar el taller. Probado: cambiar las tres cosas, cerrar sin esperar y abrir vuelve
+  igual.
+- **La luz ambiente achicaba el entorno.** jME multiplica todo lo que da la sonda por la luz ambiente, y cada luz
+  trae una tenue (estudio 0,26). Ahora:
+  - `chimu taller ambient auto|on|off` (también `light --ambient …`). **auto** (por defecto) la apaga mientras el
+    entorno le llega al material y la deja prendida si no le llega (Lighting.j3md, un shader a mano que no lee la
+    sonda), porque esos materiales la siguen necesitando.
+  - La elección no cambia al cambiar de luz y va en la sesión (`"ambiente"` en `taller/sesion.json`).
+  - El estado dice cómo está; si está prendida y el entorno le llega al material, avisa con un WARNING cuánto lo
+    baja («the reflections and the light from around are at 26 %»). En `state --json`: `"ambient"` con `on`,
+    `mode` e `intensity`.
+  - Probado con su reproducción (esfera PBRLighting blanca, Metallic 1, Roughness 0,02, `env overcast`, luz
+    estudio): con `auto` el cielo de fondo mide #c3c6ca y su reflejo #cdcfd4 (iguala; un poco más por la luz
+    directa); con `ambient on`, el reflejo baja a #676873 y aparece el aviso.
+- **`camera rm NAME`** borra una cámara guardada (`chimu taller camera rm prueba_env`).
+- **`env --yaw`** acepta de -360 a 360; fuera de eso da error (antes 400 quedaba en 40 sin decir nada).
+- **Las `.png` y `.jpg` del proyecto** aparecen en `chimu taller env` si tienen forma de entorno (el doble de
+  anchas que de altas, desde 256 px). Una textura con esa forma también aparece; la lista lo aclara.
+- Todo en la ayuda: `chimu taller --help` (ambient, camera rm, lo nuevo arriba) y `chimu taller env --help`.

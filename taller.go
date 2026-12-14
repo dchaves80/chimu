@@ -140,7 +140,9 @@ type Taller struct {
 	luzSigue      string
 	arrBoton      rl.MouseButton    // con qué se arrastra la vista: izquierdo gira, medio corre, Ctrl+izquierdo mueve la luz (-1), Shift+izquierdo gira el entorno (-2)
 	llegan        int               // cuántas luces le llegan al material
-	ambiente      bool              // la luz ambiente (ambient on|off)
+	ambiente      bool              // la luz ambiente, si está prendida ahora
+	ambModo       string            // auto (apagada si el entorno le llega al material) · on · off; no cambia con la luz
+	ambF          float64           // la intensidad de la ambiente de la luz puesta
 	env           entornoTal        // el entorno (req005), como lo contó el motor
 	envActor      string            // quien pidió el último cambio de entorno (se anota cuando el motor lo hace)
 	envArr        float64           // Shift+arrastrar: el giro del entorno mientras se arrastra

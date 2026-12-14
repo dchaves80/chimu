@@ -26,7 +26,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
 
   NEW (req005): an environment around the model, on by default, so lit materials have something to reflect
   (metals, wet and polished things): «chimu taller env» (details: chimu taller env --help). The flat ambient
-  light switch is now «chimu taller ambient on|off» / «light --ambient on|off» (it was «env on|off»).
+  light switch is now «chimu taller ambient auto|on|off» (it was «env on|off»); «auto», the default, turns it
+  off while the environment reaches the material, because jME multiplies the environment by it.
   Photos and sheets carry what they were taken with, and «compare» warns when the environment differs.
 
   chimu taller [state] [--json]   what is open: project, material, model, lights, camera, defines, knobs, errors
@@ -73,11 +74,10 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
                                   only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH)
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
-                                  [--at X Y Z] [--follow model|camera] [--ambient on|off]
+                                  [--at X Y Z] [--follow model|camera] [--ambient auto|on|off]
                                   where the main light comes from (pitch 5: grazing), its color and strength; --at puts
-                                  a point light (torch) somewhere; --follow camera turns it with the view; --ambient is
-                                  the flat ambient light (also: chimu taller ambient on|off; before req005 it was
-                                  «--env on|off» / «env on|off»). Without a name it adjusts the light that is on. In the
+                                  a point light (torch) somewhere; --follow camera turns it with the view; --ambient:
+                                  see «chimu taller ambient» below. Without a name it adjusts the light that is on. In the
                                   view, Ctrl+drag moves the light. The state lists every light and how many reach the
                                   material. Each light brings its environment (below): studio → studio, sun → day,
                                   dark, lamp and torch → night.
@@ -89,10 +89,18 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   (degrees, default 0); --show off hides it from the background (it still lights);
                                   «env off» is the lab without it. The state says if it reaches the material.
                                   Example: chimu taller env overcast --yaw 90 · all the detail: chimu taller env --help
+  chimu taller ambient auto|on|off   the flat ambient light that each light brings (studio × 0.26, sun × 0.5, torch
+                                  × 0.03…). jME multiplies the environment's light by it, so «auto» (the default)
+                                  turns it off while the environment reaches the material (PBRLighting, Surface) and
+                                  on when it does not (Lighting.j3md, a hand-written shader that does not read the
+                                  probe). on / off: always. It stays when the light changes; the state warns when
+                                  it is lowering the environment and by how much. Also «light --ambient auto|on|off».
+                                  (Before req005, «env on|off» / «light --env on|off» was this switch.)
   chimu taller bloom on|off       rotate on|off
   chimu taller camera YAW PITCH [DIST] [--at X Y Z] [--ortho|--persp]   degrees and meters; --at is the point it
                                   looks at, in the model file's meters. A camera you set stops the rotation.
-  chimu taller camera front|back|left|right|top [DIST]    quick views · camera save NAME · camera NAME
+  chimu taller camera front|back|left|right|top [DIST]    quick views · camera save NAME · camera NAME ·
+                                  camera rm NAME (forget a saved one). Example: chimu taller camera rm prueba_env
                                   In the view: drag turns, the wheel zooms, the middle button moves the point.
   chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one). Bindings live in
                                   <project>/taller/ligas.json (it travels with the game; you can write it too):
@@ -544,7 +552,10 @@ func (a *App) ordenTaller(o orden) string {
 			opc = args[2:]
 		}
 		if len(opc) == 0 && arg == "" {
-			return "error: light studio|dark|lamp|torch|sun [--yaw D --pitch D --color #rrggbb --intensity F --at X Y Z --follow model|camera --ambient on|off]"
+			if que == "ambiente" {
+				return "error: ambient auto|on|off (auto: off while the environment reaches the material)"
+			}
+			return "error: light studio|dark|lamp|torch|sun [--yaw D --pitch D --color #rrggbb --intensity F --at X Y Z --follow model|camera --ambient auto|on|off]"
 		}
 		if len(opc) > 0 {
 			aj, err := ajusteDeLuz(opc)
@@ -556,7 +567,10 @@ func (a *App) ordenTaller(o orden) string {
 			}
 			o := map[string]any{"cmd": "luz_ajuste"}
 			for k, v := range aj {
-				o[k], t.luzAj[k] = v, v
+				o[k] = v
+				if k != "ambiente" { // la ambiente no es de la luz: queda al cambiar de luz (va aparte en la sesión)
+					t.luzAj[k] = v
+				}
 			}
 			t.enviar(o)
 			if que == "ambiente" {
@@ -1001,7 +1015,7 @@ func (a *App) estadoTallerJSON() string {
 		"material": t.material, "pedido": t.pedido, "error": t.msg, "codigo": t.codigo, "modelo": t.modelo,
 		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps, "vs": t.vs, "radio": t.radio,
 		"luces": t.lucesTxt, "luz_sigue": t.luzSigue, "luz_ajuste": t.luzAj, "modo_luz": t.modoLuz, "luces_llegan": t.llegan,
-		"environment": t.envJSON(), "ambiente": t.ambiente,
+		"environment": t.envJSON(), "ambient": map[string]any{"on": t.ambiente, "mode": t.ambModo, "intensity": t.ambF},
 		"defines": t.defines, "glsl": t.glsl, "vista": t.vista, "camaras": t.camaras}
 	if l := t.lg.liga; l != nil {
 		o["json"] = map[string]any{"archivo": l.Archivo, "grupo": l.Grupo, "variante": t.lg.variante, "variantes": t.lg.variantes}
