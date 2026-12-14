@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,32 @@ func TestMaterialesConJ3m(t *testing.T) {
 	}
 	if nombreMaterial("Materials/Pared.j3m") != "PARED (.j3m)" {
 		t.Error(nombreMaterial("Materials/Pared.j3m"))
+	}
+}
+
+// Cada orden del taller está en su ayuda (chimu help lab): con alguno de sus nombres.
+func TestAyudaDelTaller(t *testing.T) {
+	por := map[string][]string{}
+	for k, v := range talSubordenes {
+		if k != "" {
+			por[v] = append(por[v], k)
+		}
+	}
+	for v, ks := range por {
+		if v == "estado" {
+			continue // chimu taller, a secas
+		}
+		esta := false
+		for _, k := range ks {
+			esta = esta || regexp.MustCompile(`(chimu taller |· |\b)`+regexp.QuoteMeta(k)+`\b`).MatchString(ayudaTaller)
+		}
+		if !esta {
+			t.Errorf("«chimu taller %s» is not in the lab's help (ayudaTaller)", ks[0])
+		}
+	}
+	for _, c := range []string{"variants", "sheet", "measure", "compare"} { // las que corren sin Chimu
+		if !strings.Contains(ayudaTaller, "chimu taller "+c) {
+			t.Errorf("«chimu taller %s» is not in the lab's help", c)
+		}
 	}
 }

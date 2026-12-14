@@ -67,7 +67,7 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   [--at X Y Z] [--follow model|camera] [--env on|off]
                                   where the main light comes from (pitch 5: grazing), its color and strength; --at puts
                                   a point light (torch) somewhere; --follow camera turns it with the view; --env is the
-                                  ambient light. Without a name it adjusts the light that is on. In the view,
+                                  ambient light (also: chimu taller env on|off). Without a name it adjusts the light that is on. In the view,
                                   Ctrl+drag moves the light. The state lists every light and how many reach the material.
   chimu taller bloom on|off       rotate on|off
   chimu taller camera YAW PITCH [DIST] [--at X Y Z] [--ortho|--persp]   degrees and meters; --at is the point it
