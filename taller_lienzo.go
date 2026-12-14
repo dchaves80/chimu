@@ -19,6 +19,9 @@ import (
 type estadoLienzo struct {
 	modo       string // "view", "graph" o "code"
 	ox, oy     float32
+	zoom       float32    // 1: tamaño real; la rueda acerca y aleja (0 vale 1)
+	encuadrar  bool       // en el próximo cuadro: que entre todo el grafo
+	raton      rl.Vector2 // el mouse en coordenadas del lienzo (con el zoom)
 	sel        string
 	moviendo   string
 	movDX      float32
@@ -121,17 +124,26 @@ func (a *App) lienzo(r rl.Rectangle) {
 	pv := rl.Rectangle{X: col.X, Y: col.Y, Width: pw, Height: pw * 1.05}
 	defer a.columnaNodo(rl.Rectangle{X: col.X, Y: pv.Y + pv.Height + 12, Width: pw, Height: col.Height - pv.Height - 12})
 	// la cuadrícula
-	rl.BeginScissorMode(int32(r.X), int32(r.Y), int32(r.Width), int32(r.Height))
-	paso := float32(40)
-	for gx := float32(math.Mod(float64(-lz.ox), float64(paso))); gx < r.Width; gx += paso {
-		rl.DrawLine(int32(r.X+gx), int32(r.Y), int32(r.X+gx), int32(r.Y+r.Height), rl.Color{0x20, 0x18, 0x30, 255})
-	}
-	for gy := float32(math.Mod(float64(-lz.oy), float64(paso))); gy < r.Height; gy += paso {
-		rl.DrawLine(int32(r.X), int32(r.Y+gy), int32(r.X+r.Width), int32(r.Y+gy), rl.Color{0x20, 0x18, 0x30, 255})
-	}
-	lz.puertos, lz.cajas = map[string]rl.Vector2{}, map[string]rl.Rectangle{}
 	g := t.gr.g
 	tipos := t.tiposNodo()
+	if lz.encuadrar {
+		lz.encuadrar = false
+		a.encuadrarGrafo(r, tipos)
+	}
+	z := lz.zoomDe()
+	cam := rl.Camera2D{Offset: rl.Vector2{X: r.X, Y: r.Y}, Target: rl.Vector2{X: r.X, Y: r.Y}, Zoom: z}
+	lz.raton = rl.GetScreenToWorld2D(rl.GetMousePosition(), cam)
+	rl.BeginScissorMode(int32(r.X), int32(r.Y), int32(r.Width), int32(r.Height))
+	rl.BeginMode2D(cam)
+	paso := float32(40)
+	rw, rh := r.Width/z, r.Height/z
+	for gx := float32(math.Mod(float64(-lz.ox), float64(paso))); gx < rw; gx += paso {
+		rl.DrawLine(int32(r.X+gx), int32(r.Y), int32(r.X+gx), int32(r.Y+rh), rl.Color{0x20, 0x18, 0x30, 255})
+	}
+	for gy := float32(math.Mod(float64(-lz.oy), float64(paso))); gy < rh; gy += paso {
+		rl.DrawLine(int32(r.X), int32(r.Y+gy), int32(r.X+rw), int32(r.Y+gy), rl.Color{0x20, 0x18, 0x30, 255})
+	}
+	lz.puertos, lz.cajas = map[string]rl.Vector2{}, map[string]rl.Rectangle{}
 	// primero las cajas (calcula los puertos), después los cables encima del fondo y debajo de… las cajas de nuevo
 	for i := range g.Nodos {
 		a.medirNodo(r, &g.Nodos[i], tipos)
@@ -147,7 +159,7 @@ func (a *App) lienzo(r rl.Rectangle) {
 			rl.DrawLineBezier(p1, p2, 2.5, col)
 		}
 	}
-	mouse := rl.GetMousePosition()
+	mouse := lz.raton
 	if lz.cableDe != "" {
 		if p1, ok := lz.puertos[lz.cableDe]; ok {
 			rl.DrawLineBezier(p1, mouse, 2.5, ambarUI)
@@ -156,12 +168,16 @@ func (a *App) lienzo(r rl.Rectangle) {
 	for i := range g.Nodos {
 		a.dibujarNodo(&g.Nodos[i], tipos)
 	}
+	rl.EndMode2D()
 	rl.EndScissorMode()
+	if z != 1 {
+		a.fUIc.Texto(fmt.Sprintf("%d%%", int(z*100+0.5)), r.X+r.Width-52, r.Y+6, tenue)
+	}
 
 	// la vista del material, en vivo
 	chaflan(pv.X-2, pv.Y-2, pv.Width+4, pv.Height+4, 8, rl.Color{0, 0, 0, 255}, rl.Color{0xb0, 0x6c, 0xff, 120})
 	a.vistaTaller(pv)
-	ayuda := "right-click: add node · drag title: move · output → input: wire · click input: unwire · click value: type · double-click: its code · Del: delete · drag the background: pan"
+	ayuda := "right-click: add node · drag title: move · output → input: wire · click input: unwire · click value: type · double-click: its code · Del: delete · drag the background: pan · wheel: zoom · F: fit"
 	ls := acomodar(a.fUIc, ayuda, r.Width-20)
 	for i, l := range ls {
 		a.fUIc.Texto(l, r.X+10, r.Y+r.Height-float32(len(ls)-i)*22-4, rl.Color{0x7a, 0x70, 0x8c, 150})
@@ -228,7 +244,11 @@ func (a *App) sinGrafo(r rl.Rectangle) {
 // alto de un nodo: el título, las salidas (a la derecha) y debajo las entradas y perillas (a la izquierda).
 func altoNodo(tp *TipoNodo) float32 {
 	n := len(tp.Entran) + len(tp.Params) + len(tp.Salen)
-	return lzCab + float32(max(n, 1))*lzFila + 8
+	h := lzCab + float32(max(n, 1))*lzFila + 8
+	if tieneMini(tp) {
+		h += lzMini
+	}
+	return h
 }
 
 func (a *App) medirNodo(r rl.Rectangle, n *NodoGrafo, tipos map[string]*TipoNodo) {
@@ -265,6 +285,7 @@ func (a *App) dibujarNodo(n *NodoGrafo, tipos map[string]*TipoNodo) {
 		borde = rojoNeon
 	}
 	chaflan(b.X, b.Y, b.Width, b.Height, 7, rl.Color{12, 10, 20, 245}, borde)
+	a.dibujarMini(n, tp, b)
 	rl.DrawRectangle(int32(b.X+7), int32(b.Y+1), int32(b.Width-8), int32(lzCab-2), rl.Color{col.R / 5, col.G / 5, col.B / 5, 255})
 	tit := tp.Nombre
 	if n.Codigo != nil {
@@ -338,7 +359,7 @@ func (a *App) campoValor(n *NodoGrafo, p Puerto, v string, r rl.Rectangle) {
 		rl.DrawRectangleRec(r, rl.Color{20, 16, 30, 255})
 		a.fUIc.Texto(recortar(a.fUIc, v, r.Width-6), r.X+4, r.Y, tenue)
 	}
-	if rl.CheckCollisionPointRec(rl.GetMousePosition(), r) && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !a.tal.per.bloqueo && lz.cod == nil {
+	if rl.CheckCollisionPointRec(lz.raton, r) && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !a.tal.per.bloqueo && lz.cod == nil && !lz.pal {
 		lz.edit = &edicionValor{nodo: n.ID, k: p.Nombre, buf: v, r: r}
 		lz.sel = n.ID
 		a.tal.per.bloqueo = true // que el clic no siga al lienzo
@@ -366,8 +387,10 @@ func (a *App) ratonLienzo(r, pv rl.Rectangle) {
 	if t.per.bloqueo || lz.cod != nil {
 		return
 	}
-	m := rl.GetMousePosition()
-	dentro := rl.CheckCollisionPointRec(m, r) && !rl.CheckCollisionPointRec(m, pv)
+	pm := rl.GetMousePosition() // en pantalla
+	m := lz.raton               // en el lienzo
+	dentro := rl.CheckCollisionPointRec(pm, r) && !rl.CheckCollisionPointRec(pm, pv)
+	z := lz.zoomDe()
 	g := t.gr.g
 	cerca := func(k string) bool {
 		p, ok := lz.puertos[k]
@@ -416,15 +439,14 @@ func (a *App) ratonLienzo(r, pv rl.Rectangle) {
 		}
 	}
 	if dentro && rl.IsMouseButtonPressed(rl.MouseButtonRight) {
-		a.abrirPaleta(m.X, m.Y, rl.Vector2{X: m.X - r.X + lz.ox, Y: m.Y - r.Y + lz.oy})
+		a.abrirPaleta(pm.X, pm.Y, rl.Vector2{X: m.X - r.X + lz.ox, Y: m.Y - r.Y + lz.oy})
 	}
 	if dentro {
-		if w := rl.GetMouseWheelMove(); w != 0 {
-			if rl.IsKeyDown(rl.KeyLeftShift) {
-				lz.ox -= w * 60
-			} else {
-				lz.oy -= w * 60
-			}
+		if w := rl.GetMouseWheelMove(); w != 0 { // acercar y alejar, con el punto bajo el mouse quieto
+			cx, cy := m.X-r.X+lz.ox, m.Y-r.Y+lz.oy
+			nz := float32(math.Max(0.3, math.Min(1.6, float64(z)*math.Pow(1.12, float64(w)))))
+			lz.zoom = nz
+			lz.ox, lz.oy = cx-(pm.X-r.X)/nz, cy-(pm.Y-r.Y)/nz
 		}
 	}
 	if lz.moviendo != "" {
@@ -438,8 +460,8 @@ func (a *App) ratonLienzo(r, pv rl.Rectangle) {
 	}
 	if lz.paneo != nil {
 		d := rl.GetMouseDelta()
-		lz.ox -= d.X
-		lz.oy -= d.Y
+		lz.ox -= d.X / z
+		lz.oy -= d.Y / z
 		if rl.IsMouseButtonReleased(rl.MouseButtonLeft) {
 			lz.paneo = nil
 		}
@@ -617,6 +639,10 @@ func (a *App) teclearLienzo() bool {
 		}
 		return true
 	}
+	if lz.modo == "graph" && t.gr.g != nil && rl.IsKeyPressed(rl.KeyF) && !rl.IsKeyDown(rl.KeyLeftControl) && !rl.IsKeyDown(rl.KeyLeftAlt) {
+		lz.encuadrar = true // que entre todo el grafo
+		return true
+	}
 	if lz.modo == "graph" && t.gr.g != nil && lz.sel != "" && rl.IsKeyPressed(rl.KeyDelete) {
 		if err := a.quitarNodo(lz.sel); err != nil {
 			t.anotar("ERROR " + err.Error())
@@ -743,4 +769,35 @@ func (a *App) columnaNodo(r rl.Rectangle) {
 		}
 		lz.sel = ""
 	}
+}
+
+func (lz *estadoLienzo) zoomDe() float32 {
+	if lz.zoom <= 0 {
+		return 1
+	}
+	return lz.zoom
+}
+
+// encuadrarGrafo: el zoom y el lugar para que entre todo el grafo en r (nunca más grande que el tamaño real).
+func (a *App) encuadrarGrafo(r rl.Rectangle, tipos map[string]*TipoNodo) {
+	lz := &a.tal.lz
+	g := a.tal.gr.g
+	if g == nil || len(g.Nodos) == 0 || r.Width <= 0 {
+		return
+	}
+	x0, y0, x1, y1 := float32(math.MaxFloat32), float32(math.MaxFloat32), float32(-math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, n := range g.Nodos {
+		h := float32(60)
+		if tp := tipos[n.Tipo]; tp != nil {
+			h = altoNodo(tp)
+		}
+		x0, y0 = min(x0, n.X), min(y0, n.Y)
+		x1, y1 = max(x1, n.X+lzAncho), max(y1, n.Y+h)
+	}
+	m := float32(30)
+	z := min(1, min(r.Width/(x1-x0+2*m), (r.Height-70)/(y1-y0+2*m)))
+	z = max(z, 0.3)
+	lz.zoom = z
+	lz.ox = x0 - m - (r.Width/z-(x1-x0+2*m))/2
+	lz.oy = y0 - m
 }

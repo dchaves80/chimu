@@ -117,7 +117,7 @@ func (a *App) abrirGrafo(nombre string, nuevo bool) error {
 		}
 	}
 	t.gr = estadoGrafo{g: g, tipos: t.gr.tipos, sucio: nuevo}
-	t.lz.modo, t.lz.sel, t.lz.ox, t.lz.oy = "graph", "", 0, 0
+	t.lz.modo, t.lz.sel, t.lz.ox, t.lz.oy, t.lz.encuadrar = "graph", "", 0, 0, true
 	for i, n := range g.Nodos { // el lienzo empieza donde están los nodos
 		if i == 0 || n.X-30 < t.lz.ox {
 			t.lz.ox = n.X - 30
@@ -157,6 +157,7 @@ func (a *App) regenerar(poner bool) {
 	}
 	j, _, _, _ := rutasMaterial(g.Nombre)
 	t.gr.errNodo = ""
+	defer a.pedirMinis() // después del material: las vistas chicas copian sus perillas
 	if poner || t.material != j {
 		t.pedido = j
 		t.enviar(map[string]any{"cmd": "material", "def": j, "fresco": true})

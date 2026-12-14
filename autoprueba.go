@@ -212,6 +212,13 @@ func (a *App) diag(args []string) string {
 				}
 			case "cerrar":
 				lz.pal, lz.cod = false, nil
+			case "encuadrar":
+				lz.encuadrar = true
+			case "zoom":
+				if len(args) > 3 {
+					z, _ := strconv.ParseFloat(args[3], 32)
+					lz.zoom = float32(z)
+				}
 			default:
 				lz.modo = args[2]
 			}

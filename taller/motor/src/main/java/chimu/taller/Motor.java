@@ -19,6 +19,7 @@ import com.jme3.post.FilterPostProcessor;
 import com.jme3.post.SceneProcessor;
 import com.jme3.post.filters.BloomFilter;
 import com.jme3.profile.AppProfiler;
+import com.jme3.renderer.Camera;
 import com.jme3.renderer.RenderManager;
 import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue;
@@ -477,6 +478,146 @@ public final class Motor extends SimpleApplication {
      * Los errores de un shader en jME aparecen recién al dibujar (y ahí tiran la aplicación): se compila antes, con y
      * sin la técnica Glow, que es la que usa el bloom en modo Objects.
      */
+    // ---------- las vistas chicas de los nodos (el grafo) ----------
+    //
+    // Una esfera por nodo, cada una en su cuadrito de una imagen aparte (MINI_COLS por fila, de abajo hacia arriba como
+    // la da OpenGL). Es una sola escena, vista desde muy lejos con un ángulo muy chico: casi sin perspectiva, así cada
+    // esfera ve la cámara de frente (VIEW, Facing y Fresnel dan lo mismo que en la vista grande). Las esferas giran
+    // como gira la cámara grande. Todas usan el mismo material (el _Mini que genera Chimu) con otra perilla Ver: se
+    // compila una sola vez. Van a otra memoria compartida, igual a la grande ("CHTM"; en 28 la cantidad de vistas).
+    // (Una ventanita por esfera, con setViewPort, salía aplastada en ANGLE.)
+
+    static final int MINI_LADO = 128, MINI_COLS = 8, MINI_MAX = 64;
+    static final int MINI_W = MINI_LADO * MINI_COLS, MINI_H = MINI_LADO * (MINI_MAX / MINI_COLS);
+    static final long MINI_SLOT = (long) MINI_W * MINI_H * 4;
+    private MappedByteBuffer memMini;
+    private Path shmMini;
+    private long seqMini;
+    private FrameBuffer fbMini;
+    private ByteBuffer lecturaMini;
+    static final float MINI_LEJOS = 400f;
+    private ViewPort miniVP;
+    private Node miniRaiz;
+    private final List<Geometry> miniGeos = new ArrayList<>();
+    private final List<Material> miniMats = new ArrayList<>();
+
+    private void quitarMinis() {
+        if (miniVP != null) renderManager.removePreView(miniVP);
+        miniVP = null;
+        miniRaiz = null;
+        miniGeos.clear();
+        miniMats.clear();
+    }
+
+    /** def: el .j3md de las vistas chicas; n: cuántas (0: ninguna, se apagan). */
+    private void armarMinis(String def, int n) {
+        quitarMinis();
+        n = Math.min(n, MINI_MAX);
+        if (n <= 0 || def.isEmpty()) {
+            evento("minis", "n", 0);
+            return;
+        }
+        Material base;
+        try {
+            base = new Material(assetManager, def);
+            if (mat != null) for (MatParam p : mat.getParams()) { // las perillas como están en la vista grande
+                if (base.getMaterialDef().getMaterialParam(p.getName()) != null) base.setParam(p.getName(), p.getVarType(), p.getValue());
+            }
+        } catch (Exception e) {
+            evento("minis", "n", 0, "msg", def + ": " + e.getMessage());
+            return;
+        }
+        try {
+            if (memMini == null) {
+                shmMini = Path.of(shm + "-mini");
+                Files.deleteIfExists(shmMini);
+                try (RandomAccessFile f = new RandomAccessFile(shmMini.toFile(), "rw")) {
+                    f.setLength(CABECERA + 2 * MINI_SLOT);
+                    memMini = f.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, CABECERA + 2 * MINI_SLOT);
+                }
+                memMini.order(ByteOrder.LITTLE_ENDIAN);
+                memMini.put(0, "CHTM".getBytes(StandardCharsets.US_ASCII));
+                memMini.putInt(4, 1);
+                fbMini = new FrameBuffer(MINI_W, MINI_H, 1);
+                fbMini.setDepthTarget(FrameBuffer.FrameBufferTarget.newTarget(Image.Format.Depth));
+                fbMini.addColorTarget(FrameBuffer.FrameBufferTarget.newTarget(Image.Format.RGBA8));
+                fbMini.setSrgb(true);
+                lecturaMini = BufferUtils.createByteBuffer(MINI_W * MINI_H * 4);
+            }
+        } catch (Exception e) {
+            evento("minis", "n", 0, "msg", "shared memory: " + e.getMessage());
+            return;
+        }
+        int filas = MINI_MAX / MINI_COLS;
+        Camera c = new Camera(MINI_W, MINI_H);
+        c.setFrustumPerspective(2f * FastMath.atan(filas / 2f / MINI_LEJOS) * FastMath.RAD_TO_DEG, MINI_W / (float) MINI_H, MINI_LEJOS - 5f, MINI_LEJOS + 5f);
+        c.setLocation(new Vector3f(0, 0, MINI_LEJOS));
+        c.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
+        miniVP = renderManager.createPreView("minis", c);
+        miniVP.setClearFlags(true, true, true);
+        miniVP.setBackgroundColor(new ColorRGBA(0.035f, 0.03f, 0.05f, 1f));
+        miniVP.setOutputFrameBuffer(fbMini);
+        miniRaiz = new Node("minis");
+        Sphere esfera = new Sphere(32, 32, 0.46f);
+        for (int k = 0; k < n; k++) {
+            int col = k % MINI_COLS, fila = k / MINI_COLS; // fila 0 abajo, como en la imagen que da OpenGL
+            Geometry g = new Geometry("mini" + k, esfera);
+            Material m = base.clone();
+            m.setFloat("Ver", k);
+            g.setMaterial(m);
+            g.setLocalTranslation(col + 0.5f - MINI_COLS / 2f, fila + 0.5f - filas / 2f, 0);
+            miniRaiz.attachChild(g);
+            miniGeos.add(g);
+            miniMats.add(m);
+        }
+        miniRaiz.updateGeometricState();
+        miniVP.attachScene(miniRaiz);
+        try { // se compila una vez, acá: si no compila, sin vistas chicas (la grande sigue)
+            renderManager.preloadScene(miniRaiz);
+        } catch (Exception e) {
+            quitarMinis();
+            evento("minis", "n", 0, "msg", e.getMessage());
+            return;
+        }
+        miniVP.addProcessor(new CapturaMini());
+        evento("minis", "n", n, "shm", shmMini.toString(), "lado", MINI_LADO, "cols", MINI_COLS, "w", MINI_W, "h", MINI_H);
+    }
+
+    /** Cada cuadro: las esferas giran como si la cámara chica fuera la grande. */
+    private void moverMinis(float tpf) {
+        if (miniVP == null) return;
+        miniVP.setEnabled(!pausa);
+        Quaternion r = miniVP.getCamera().getRotation().mult(cam.getRotation().inverse());
+        for (Geometry g : miniGeos) g.setLocalRotation(r);
+        miniRaiz.updateLogicalState(tpf);
+        miniRaiz.updateGeometricState();
+    }
+
+    private final class CapturaMini implements SceneProcessor {
+        private RenderManager rm;
+        @Override public void initialize(RenderManager rm, ViewPort vp) { this.rm = rm; }
+        @Override public void reshape(ViewPort vp, int w, int h) { }
+        @Override public boolean isInitialized() { return rm != null; }
+        @Override public void preFrame(float tpf) { }
+        @Override public void postQueue(RenderQueue rq) { }
+        @Override public void postFrame(FrameBuffer out) {
+            if (pausa || memMini == null) return;
+            lecturaMini.clear();
+            rm.getRenderer().readFrameBufferWithFormat(fbMini, lecturaMini, Image.Format.RGBA8);
+            int slot = (int) ((seqMini + 1) & 1);
+            memMini.put((int) (CABECERA + slot * MINI_SLOT), lecturaMini, 0, MINI_W * MINI_H * 4);
+            memMini.putInt(16, slot);
+            memMini.putInt(20, MINI_W);
+            memMini.putInt(24, MINI_H);
+            memMini.putInt(28, miniGeos.size());
+            VarHandle.releaseFence();
+            seqMini++;
+            memMini.putLong(8, seqMini);
+        }
+        @Override public void cleanup() { }
+        @Override public void setProfiler(AppProfiler p) { }
+    }
+
     private void precompilar(Material m) {
         renderManager.preloadScene(geo);
         if (m.getMaterialDef().getTechniqueDefsNames().contains("Glow")) {
@@ -736,6 +877,10 @@ public final class Motor extends SimpleApplication {
             }
             evento("error", "msg", k + ": " + e.getMessage(), "k", k);
         }
+        for (Material m : miniMats) {
+            if (m.getMaterialDef().getMaterialParam(k) == null) continue;
+            try { ponerParam(m, k, v); } catch (Exception ignored) { }
+        }
         evento("param", "k", k, "v", valorDe(k));
     }
 
@@ -807,6 +952,7 @@ public final class Motor extends SimpleApplication {
             float f = 0.85f + 0.1f * FastMath.sin(tt * 9.1f) + 0.06f * FastMath.sin(tt * 23.7f + 1.3f) + 0.04f * (FastMath.nextRandomFloat() - 0.5f);
             antorcha.setColor(new ColorRGBA(1f, 0.55f, 0.2f, 1).mult(2f * f));
         }
+        moverMinis(tpf);
         reloj += tpf;
         if (reloj >= 1f && !pausa) {
             evento("stats", "fps", cuadrosSeg, "leer_ms", cuadrosSeg > 0 ? Math.round(leerMsSeg / cuadrosSeg * 100) / 100.0 : 0);
@@ -900,6 +1046,10 @@ public final class Motor extends SimpleApplication {
                     if (o.has("params")) for (var e : o.getAsJsonObject("params").entrySet()) ps.put(e.getKey(), e.getValue().getAsString());
                     ponerMaterial(o.has("def") ? o.get("def").getAsString() : "", ps);
                 }
+                case "minis" -> { // {"def": "MatDefs/X_Mini.j3md", "n": 12, "fresco": true} · n 0: se apagan
+                    if (o.has("fresco")) assetManager.clearCache();
+                    armarMinis(o.has("def") ? o.get("def").getAsString() : "", o.has("n") ? o.get("n").getAsInt() : 0);
+                }
                 case "param" -> cambiarParam(o.get("k").getAsString(), o.get("v").getAsString());
                 case "perillas" -> avisarPerillas();
                 case "luz" -> ponerLuz(o.get("nombre").getAsString());
@@ -924,6 +1074,7 @@ public final class Motor extends SimpleApplication {
     public void destroy() {
         super.destroy();
         try { Files.deleteIfExists(shm); } catch (Exception ignored) { }
+        try { if (shmMini != null) Files.deleteIfExists(shmMini); } catch (Exception ignored) { }
         evento("fin");
         System.exit(0);
     }

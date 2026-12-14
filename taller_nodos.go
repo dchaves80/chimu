@@ -240,6 +240,7 @@ type Generado struct {
 	J3md, Vert, Frag, Glow string
 	LineaNodo              map[int]string // línea del .frag (1…) → id del nodo; vale igual para el de Glow
 	Perillas               []PerillaGen
+	Minis                  []string // solo en el de las vistas chicas: el nodo de cada Ver (0, 1, 2…)
 }
 
 type PerillaGen struct {
@@ -252,6 +253,20 @@ func rutasMaterial(nombre string) (j3md, vert, frag, glow string) {
 }
 
 func generar(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
+	return generarCon(g, tipos, false)
+}
+
+// generarMini: el shader de las vistas chicas. Calcula todos los nodos (también los sueltos) y pinta lo que sale de
+// uno solo, el que dice la perilla Ver (0, 1, 2… en el orden de gen.Minis). El motor pone una esfera por nodo, cada
+// una con su Ver, sobre un mismo material: una sola compilación para todas.
+func generarMini(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
+	return generarCon(g, tipos, true)
+}
+
+// nombreMini: el material de las vistas chicas de un grafo (vive solo en la carpeta de trabajo).
+func nombreMini(nombre string) string { return nombre + "_Mini" }
+
+func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, error) {
 	if !reIdent.MatchString(g.Nombre) {
 		return nil, fmt.Errorf("«%s» can't be a material name (letters, digits and _)", g.Nombre)
 	}
@@ -315,6 +330,13 @@ func generar(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
 	if err := visitar(salida); err != nil {
 		return nil, err
 	}
+	if mini { // también los sueltos: su vista chica sirve igual
+		for i := range g.Nodos {
+			if err := visitar(&g.Nodos[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	gen := &Generado{LineaNodo: map[int]string{}}
 	// las perillas (params): una por param de cada nodo usado; el nombre lo da el nodo
@@ -354,6 +376,9 @@ func generar(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
 	linea("", "#define TIME g_Time\n#define UV texCoord\n#define NORMAL normalize(wNormal)\n#define VIEW normalize(g_CameraPosition - wPosition)\n#define POSITION wPosition")
 	for _, p := range gen.Perillas {
 		linea(p.Nodo, fmt.Sprintf("uniform %s m_%s;", tipoGLSL(p.Tipo), p.Nombre))
+	}
+	if mini {
+		linea("", "uniform float m_Ver;")
 	}
 	globales := map[string]bool{}
 	for _, n := range orden {
@@ -408,6 +433,9 @@ func generar(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
 		}
 		linea(n.ID, b.String())
 	}
+	if mini {
+		return terminarMini(g, tipos, gen, f)
+	}
 	t := tipos[salida.Tipo]
 	for _, p := range t.Entran {
 		linea(salida.ID, fmt.Sprintf("    %s out_%s = %s;", tipoGLSL(p.Tipo), p.Nombre, valorEntrada(g, salida, p, entra, tipos)))
@@ -419,7 +447,62 @@ func generar(g *Grafo, tipos map[string]*TipoNodo) (*Generado, error) {
 	gen.LineaNodo[ultima+1] = salida.ID
 
 	// ---- el .vert: lo mismo para todos
-	gen.Vert = `// Made by Chimu's shader lab: edit the graph, not this file.
+	gen.Vert = vertGrafo
+	_, v, fr, gl := rutasMaterial(g.Nombre)
+	var j strings.Builder
+	fmt.Fprintf(&j, "// Made by Chimu's shader lab from %s.graph.json: edit the graph, not this file.\nMaterialDef %s {\n    MaterialParameters {\n", g.Nombre, g.Nombre)
+	j3mdPerillas(&j, gen.Perillas)
+	j.WriteString("    }\n")
+	for _, tec := range []struct{ nombre, frag string }{{"", fr}, {" Glow", gl}} {
+		j3mdTecnica(&j, tec.nombre, v, tec.frag)
+	}
+	j.WriteString("}\n")
+	gen.J3md = j.String()
+	return gen, nil
+}
+
+// terminarMini: el final del shader de las vistas chicas (f: hasta los nodos, sin la salida).
+func terminarMini(g *Grafo, tipos map[string]*TipoNodo, gen *Generado, f []string) (*Generado, error) {
+	f = append(f, "    vec3 chimuVer = vec3(0.0);")
+	for _, n := range g.Nodos {
+		t := tipos[n.Tipo]
+		if t.esSalida || len(t.Salen) == 0 {
+			continue
+		}
+		p := t.Salen[0]
+		f = append(f, fmt.Sprintf("    if (abs(m_Ver - %d.0) < 0.5) chimuVer = %s;", len(gen.Minis), convertir(n.ID+"_"+p.Nombre, p.Tipo, "vec3")))
+		gen.Minis = append(gen.Minis, n.ID)
+	}
+	gen.Frag = strings.Join(append(f, "    gl_FragColor = vec4(chimuVer, 1.0);", "}"), "\n") + "\n"
+	nom := nombreMini(g.Nombre)
+	_, _, fr, _ := rutasMaterial(nom)
+	_, v, _, _ := rutasMaterial(g.Nombre) // el .vert es el mismo
+	var b strings.Builder
+	fmt.Fprintf(&b, "// Chimu's shader lab: the small views of %s's nodes. Lives only in the lab's working folder.\nMaterialDef %s {\n    MaterialParameters {\n        Float Ver : 0\n", g.Nombre, nom)
+	j3mdPerillas(&b, gen.Perillas)
+	b.WriteString("    }\n")
+	j3mdTecnica(&b, "", v, fr)
+	b.WriteString("}\n")
+	gen.J3md, gen.Vert = b.String(), vertGrafo
+	return gen, nil
+}
+
+func j3mdPerillas(j *strings.Builder, ps []PerillaGen) {
+	for _, p := range ps {
+		d := defJ3md(p.Tipo, p.Def)
+		if d != "" {
+			d = " : " + d
+		}
+		fmt.Fprintf(j, "        %s %s%s\n", tipoJ3md(p.Tipo), p.Nombre, d)
+	}
+}
+
+func j3mdTecnica(j *strings.Builder, nombre, vert, frag string) {
+	fmt.Fprintf(j, "    Technique%s {\n        VertexShader GLSL150 GLSL100 : %s\n        FragmentShader GLSL150 GLSL100 : %s\n", nombre, vert, frag)
+	j.WriteString("        WorldParameters {\n            WorldViewProjectionMatrix\n            WorldMatrix\n            CameraPosition\n            Time\n        }\n    }\n")
+}
+
+const vertGrafo = `// Made by Chimu's shader lab: edit the graph, not this file.
 #import "Common/ShaderLib/GLSLCompat.glsllib"
 uniform mat4 g_WorldViewProjectionMatrix;
 uniform mat4 g_WorldMatrix;
@@ -436,25 +519,6 @@ void main() {
     gl_Position = g_WorldViewProjectionMatrix * vec4(inPosition, 1.0);
 }
 `
-	_, v, fr, gl := rutasMaterial(g.Nombre)
-	var j strings.Builder
-	fmt.Fprintf(&j, "// Made by Chimu's shader lab from %s.graph.json: edit the graph, not this file.\nMaterialDef %s {\n    MaterialParameters {\n", g.Nombre, g.Nombre)
-	for _, p := range gen.Perillas {
-		d := defJ3md(p.Tipo, p.Def)
-		if d != "" {
-			d = " : " + d
-		}
-		fmt.Fprintf(&j, "        %s %s%s\n", tipoJ3md(p.Tipo), p.Nombre, d)
-	}
-	j.WriteString("    }\n")
-	for _, tec := range []struct{ nombre, frag string }{{"", fr}, {" Glow", gl}} {
-		fmt.Fprintf(&j, "    Technique%s {\n        VertexShader GLSL150 GLSL100 : %s\n        FragmentShader GLSL150 GLSL100 : %s\n", tec.nombre, v, tec.frag)
-		j.WriteString("        WorldParameters {\n            WorldViewProjectionMatrix\n            WorldMatrix\n            CameraPosition\n            Time\n        }\n    }\n")
-	}
-	j.WriteString("}\n")
-	gen.J3md = j.String()
-	return gen, nil
-}
 
 func puerto(ps []Puerto, nombre string) *Puerto {
 	for i := range ps {
@@ -645,6 +709,9 @@ func escribirGenerado(dir, nombre string, gen *Generado) error {
 		p := filepath.Join(dir, filepath.FromSlash(x.ruta))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
+		}
+		if x.txt == "" {
+			continue // el de las vistas chicas no tiene Glow
 		}
 		if viejo, err := os.ReadFile(p); err == nil && string(viejo) == x.txt {
 			continue // sin cambios: que el motor no recargue de balde

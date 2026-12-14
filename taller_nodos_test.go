@@ -110,3 +110,40 @@ func TestConvertir(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestGenerarMini(t *testing.T) {
+	tipos, _ := tiposDeNodo("")
+	g := grafoGema()
+	gen, err := generarMini(g, tipos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// todos los nodos menos la salida, en el orden del grafo, también el ruido suelto
+	var ids []string
+	for _, n := range g.Nodos {
+		if !tipos[n.Tipo].esSalida {
+			ids = append(ids, n.ID)
+		}
+	}
+	if strings.Join(gen.Minis, ",") != strings.Join(ids, ",") {
+		t.Errorf("minis %v, want %v", gen.Minis, ids)
+	}
+	for _, want := range []string{
+		"uniform float m_Ver;",
+		"MaterialDef GemaNodos_Mini {",
+		"Float Ver : 0",
+		"FragmentShader GLSL150 GLSL100 : Shaders/GemaNodos_Mini.frag",
+		"VertexShader GLSL150 GLSL100 : Shaders/GemaNodos.vert",
+		"gl_FragColor = vec4(chimuVer, 1.0);",
+	} {
+		if !strings.Contains(gen.Frag+gen.J3md, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(gen.J3md, "Glow") || gen.Glow != "" {
+		t.Error("the small views have no Glow")
+	}
+	if !strings.Contains(gen.Frag, "chimuVer = vec3(n2_result);") { // un float se ve gris
+		t.Error("a float should show as grey:\n" + gen.Frag)
+	}
+}

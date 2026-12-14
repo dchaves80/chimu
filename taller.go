@@ -85,6 +85,7 @@ type Taller struct {
 	// la imagen
 	tex        rl.Texture2D
 	texW, texH int
+	mi         estadoMinis // las vistas chicas de los nodos (taller_minis.go)
 	seq        uint64
 	// medidas
 	fpsMotor  int
@@ -355,6 +356,7 @@ func (a *App) cerrarTaller() {
 	if t.texW > 0 {
 		rl.UnloadTexture(t.tex)
 	}
+	t.soltarMinis()
 	if t.cmd != nil && t.cmd.Process != nil {
 		pid := t.cmd.Process.Pid
 		go func() {
@@ -404,6 +406,9 @@ func (a *App) pasoTaller(dt float32) {
 	}
 	if t.mem != nil && a.vistaTal {
 		t.leerCuadro()
+		if t.lz.modo == "graph" {
+			t.leerMinis()
+		}
 	}
 }
 
@@ -411,6 +416,8 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 	s := func(k string) string { v, _ := ev[k].(string); return v }
 	f := func(k string) float64 { v, _ := ev[k].(float64); return v }
 	switch s("ev") {
+	case "minis":
+		t.eventoMinis(ev)
 	case "listo":
 		m, err := mapear(s("shm"))
 		if err != nil {
