@@ -14,6 +14,7 @@ import com.jme3.math.FastMath;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector2f;
 import com.jme3.math.Vector3f;
+import com.jme3.math.Vector4f;
 import com.jme3.post.FilterPostProcessor;
 import com.jme3.post.SceneProcessor;
 import com.jme3.post.filters.BloomFilter;
@@ -74,6 +75,7 @@ public final class Motor extends SimpleApplication {
     static final long TAM_SLOT = (long) ANCHO_MAX * ALTO_MAX * 4;
     static final int CABECERA = 64;
     static final Gson GSON = new Gson();
+    static com.jme3.asset.AssetManager ASSETS; // para ponerParam, que es estático
 
     // ---------- opciones ----------
     private Path shm;
@@ -168,6 +170,7 @@ public final class Motor extends SimpleApplication {
 
     @Override
     public void simpleInitApp() {
+        ASSETS = assetManager;
         setDisplayStatView(false);
         setDisplayFps(false);
         if (flyCam != null) flyCam.setEnabled(false);
@@ -267,11 +270,7 @@ public final class Motor extends SimpleApplication {
             Material viejo = geo.getMaterial();
             geo.setMaterial(nuevo);
             try {
-                renderManager.preloadScene(geo);
-                for (var t : nuevo.getMaterialDef().getTechniqueDefsNames()) {
-                    if (t.equals("Glow")) { nuevo.selectTechnique("Glow", renderManager); renderManager.preloadScene(geo); }
-                }
-                nuevo.selectTechnique("Default", renderManager);
+                precompilar(nuevo);
             } catch (Exception ex) {
                 if (viejo != null) geo.setMaterial(viejo);
                 throw ex;
@@ -287,12 +286,151 @@ public final class Motor extends SimpleApplication {
         mat = geo.getMaterial();
         material = def == null ? "" : def;
         evento("material", "def", material.isEmpty() ? "Common/MatDefs/Light/Lighting.j3md" : material);
+        avisarPerillas();
+    }
+
+    /**
+     * Los errores de un shader en jME aparecen recién al dibujar (y ahí tiran la aplicación): se compila antes, con y
+     * sin la técnica Glow, que es la que usa el bloom en modo Objects.
+     */
+    private void precompilar(Material m) {
+        renderManager.preloadScene(geo);
+        if (m.getMaterialDef().getTechniqueDefsNames().contains("Glow")) {
+            m.selectTechnique("Glow", renderManager);
+            renderManager.preloadScene(geo);
+        }
+        m.selectTechnique("Default", renderManager);
+    }
+
+    // ---------- las perillas ----------
+
+    /** Una perilla como está escrita en el .j3md: su tipo tal cual (Color y no Vector4) y el comentario que la explica. */
+    record Declarada(String nombre, String texto, String nota) { }
+
+    /** Las perillas del .j3md en el orden en que están escritas, con sus comentarios (// arriba o al lado). */
+    private List<Declarada> declaradas(com.jme3.material.MaterialDef md) {
+        List<Declarada> out = new ArrayList<>();
+        try (var in = assetManager.locateAsset(new com.jme3.asset.AssetKey<>(md.getAssetName())).openStream()) {
+            String txt = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            int i = txt.indexOf("MaterialParameters");
+            int a = i < 0 ? -1 : txt.indexOf('{', i);
+            if (a >= 0) {
+                int prof = 1, b = a + 1;
+                while (b < txt.length() && prof > 0) {
+                    char c = txt.charAt(b++);
+                    if (c == '{') prof++;
+                    else if (c == '}') prof--;
+                }
+                StringBuilder nota = new StringBuilder();
+                for (String l : txt.substring(a + 1, b - 1).split("\\R")) {
+                    l = l.trim();
+                    if (l.isEmpty()) { nota.setLength(0); continue; }
+                    if (l.startsWith("//")) {
+                        if (nota.length() > 0) nota.append(' ');
+                        nota.append(l.substring(2).trim());
+                        continue;
+                    }
+                    String al = "";
+                    int ci = l.indexOf("//");
+                    if (ci >= 0) { al = l.substring(ci + 2).trim(); l = l.substring(0, ci).trim(); }
+                    int dp = l.indexOf(':');
+                    String[] t = (dp >= 0 ? l.substring(0, dp) : l).trim().split("\\s+");
+                    if (t.length >= 2) {
+                        String n = (nota + (nota.length() > 0 && !al.isEmpty() ? " " : "") + al).trim();
+                        out.add(new Declarada(t[1], t[0], n));
+                    }
+                    nota.setLength(0);
+                }
+            }
+        } catch (Exception e) {
+            evento("aviso", "msg", "no pude leer el texto de " + md.getAssetName() + ": " + e.getMessage());
+        }
+        // lo que el texto no dejó leer, igual va (al final, por nombre)
+        var vistos = new java.util.HashSet<String>();
+        for (var d : out) vistos.add(d.nombre());
+        md.getMaterialParams().stream().map(MatParam::getName).filter(n -> !vistos.contains(n)).sorted()
+                .forEach(n -> out.add(new Declarada(n, md.getMaterialParam(n).getVarType().name(), "")));
+        return out;
+    }
+
+    private void avisarPerillas() {
+        var md = mat.getMaterialDef();
+        List<Map<String, Object>> l = new ArrayList<>();
+        for (Declarada d : declaradas(md)) {
+            MatParam p = md.getMaterialParam(d.nombre());
+            if (p == null) continue;
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("k", d.nombre());
+            o.put("tipo", p.getVarType().name());
+            o.put("texto", d.texto());
+            o.put("def", valorTexto(p.getValue(), d.texto()));
+            o.put("v", valorDe(d.nombre()));
+            if (!d.nota().isEmpty()) o.put("nota", d.nota());
+            l.add(o);
+        }
+        evento("perillas", "def", md.getAssetName(), "lista", l);
+    }
+
+    private String valorDe(String k) {
+        MatParam p = mat.getParam(k);
+        String texto = "";
+        MatParam pd = mat.getMaterialDef().getMaterialParam(k);
+        if (pd != null && pd.getVarType() == VarType.Vector4) texto = esColor(k) ? "Color" : "Vector4";
+        return p == null ? "" : valorTexto(p.getValue(), texto);
+    }
+
+    private final Map<String, Boolean> colores = new java.util.HashMap<>();
+
+    private boolean esColor(String k) {
+        return colores.computeIfAbsent(mat.getMaterialDef().getAssetName() + "/" + k, x ->
+                declaradas(mat.getMaterialDef()).stream().anyMatch(d -> d.nombre().equals(k) && d.texto().equals("Color")));
+    }
+
+    /** El valor como lo ve la persona: los Color en sRGB (#rrggbbaa), los vectores con espacios, la textura por su ruta. */
+    static String valorTexto(Object o, String texto) {
+        if (o == null) return "";
+        if (o instanceof ColorRGBA c) {
+            if (!texto.equals("Color")) return c.r + " " + c.g + " " + c.b + " " + c.a;
+            ColorRGBA s = c.getAsSrgb();
+            return String.format("#%02x%02x%02x%02x", b8(s.r), b8(s.g), b8(s.b), b8(c.a));
+        }
+        if (o instanceof Vector4f v) return v.x + " " + v.y + " " + v.z + " " + v.w;
+        if (o instanceof Vector3f v) return v.x + " " + v.y + " " + v.z;
+        if (o instanceof Vector2f v) return v.x + " " + v.y;
+        if (o instanceof com.jme3.texture.Texture t) return t.getKey() != null ? t.getKey().getName() : "(generated)";
+        return String.valueOf(o);
+    }
+
+    private static int b8(float f) { return Math.round(Math.max(0, Math.min(1, f)) * 255); }
+
+    /** Cambia una perilla; si así el shader no compila, la deja como estaba y avisa. Siempre contesta el valor que quedó. */
+    private void cambiarParam(String k, String v) {
+        MatParam antes = mat.getParam(k);
+        Object viejo = antes == null ? null : antes.getValue();
+        VarType tipo = antes == null ? null : antes.getVarType();
+        try {
+            ponerParam(mat, k, v);
+            precompilar(mat);
+        } catch (Exception e) {
+            try {
+                if (viejo == null) mat.clearParam(k);
+                else mat.setParam(k, tipo, viejo);
+                precompilar(mat);
+            } catch (Exception ignored) {
+            }
+            evento("error", "msg", k + ": " + e.getMessage(), "k", k);
+        }
+        evento("param", "k", k, "v", valorDe(k));
     }
 
     private static void ponerParam(Material m, String k, String v) {
         MatParam p = m.getMaterialDef().getMaterialParam(k);
         if (p == null) throw new IllegalArgumentException("el material no tiene la perilla «" + k + "»");
         VarType t = p.getVarType();
+        if (v.isEmpty()) { // vacío: sin valor (una textura que se saca)
+            m.clearParam(k);
+            return;
+        }
         switch (t) {
             case Float -> m.setFloat(k, Float.parseFloat(v));
             case Int -> m.setInt(k, Integer.parseInt(v));
@@ -300,6 +438,7 @@ public final class Motor extends SimpleApplication {
             case Vector4 -> m.setColor(k, color(v));
             case Vector3 -> { float[] f = flotantes(v, 3); m.setVector3(k, new Vector3f(f[0], f[1], f[2])); }
             case Vector2 -> { float[] f = flotantes(v, 2); m.setVector2(k, new Vector2f(f[0], f[1])); }
+            case Texture2D -> m.setTexture(k, ASSETS.loadTexture(v));
             default -> throw new IllegalArgumentException("todavía no sé poner una perilla de tipo " + t + " («" + k + "»)");
         }
     }
@@ -426,10 +565,8 @@ public final class Motor extends SimpleApplication {
                     if (o.has("params")) for (var e : o.getAsJsonObject("params").entrySet()) ps.put(e.getKey(), e.getValue().getAsString());
                     ponerMaterial(o.has("def") ? o.get("def").getAsString() : "", ps);
                 }
-                case "param" -> {
-                    ponerParam(mat, o.get("k").getAsString(), o.get("v").getAsString());
-                    evento("param", "k", o.get("k").getAsString(), "v", o.get("v").getAsString());
-                }
+                case "param" -> cambiarParam(o.get("k").getAsString(), o.get("v").getAsString());
+                case "perillas" -> avisarPerillas();
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }

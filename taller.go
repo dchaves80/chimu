@@ -83,6 +83,7 @@ type Taller struct {
 	arrastre   *rl.Vector2
 	registro   []string // quién hizo qué (etapa 0: la persona y el motor)
 	errores    []string // lo último de la salida de error del motor
+	per        edicionPerillas
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -355,6 +356,18 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.material = s("def")
 		t.msg = ""
 		t.anotar("material compiled: " + nombreMaterial(t.material))
+	case "perillas":
+		t.perillasDesde(ev)
+	case "param":
+		k := s("k")
+		e := &t.per
+		ocupada := e.arrK == k || (e.popK == k && e.popArr != 0) // mientras se arrastra manda lo local
+		if p := t.perilla(k); p != nil && !ocupada {
+			p.V = s("v")
+		}
+		if t.msg != "" && strings.HasPrefix(t.msg, k+":") {
+			t.msg = ""
+		}
 	case "error":
 		t.msg = s("msg")
 		t.anotar("ERROR " + t.msg)
@@ -473,7 +486,14 @@ func (a *App) entradaTaller() {
 		for rl.GetCharPressed() != 0 {
 		}
 	}()
-	if alt && rl.IsKeyPressed(rl.KeyT) || rl.IsKeyPressed(rl.KeyEscape) {
+	if alt && rl.IsKeyPressed(rl.KeyT) {
+		a.alternarTaller()
+		return
+	}
+	if !alt && a.teclearPerilla() { // escribiendo un valor, o con un selector abierto
+		return
+	}
+	if rl.IsKeyPressed(rl.KeyEscape) {
 		a.alternarTaller()
 		return
 	}
@@ -535,65 +555,49 @@ func (a *App) tallerGirar(si bool) {
 func (a *App) cuadroTaller(W, H, top, pie float32) {
 	t := a.tal
 	m := float32(14)
-	izqW := float32(300)
-	derW := float32(300)
+	izqW := float32(400)
+	derW := float32(260)
 	regH := float32(170)
 	cuerpoY := top + m
 	cuerpoH := H - pie - top - 2*m
 	vistaH := cuerpoH - regH - m
 	acento := rl.Color{0xb0, 0x6c, 0xff, 255}
 
-	// ---- izquierda: material, modelo y medidas
+	a.antesDelPanel()
+	defer a.dibujarSelector() // encima de todo
+
+	// ---- izquierda: material, modelo y perillas
 	in := panel(a.fUI, m, cuerpoY, izqW, cuerpoH, "MATERIAL", acento, a.t)
 	y := in.Y + 4
-	a.fUIc.Texto("MATERIAL", in.X, y, tenue)
-	y += 26
 	if t != nil {
-		for _, mt := range t.mats {
-			if a.chipTaller(in.X, y, in.Width, nombreMaterial(mt), mt == t.material, acento) {
+		// los materiales, en dos columnas
+		cw := (in.Width - 8) / 2
+		for i, mt := range t.mats {
+			x := in.X + float32(i%2)*(cw+8)
+			if a.chipTaller(x, y+float32(i/2)*30, cw, nombreMaterial(mt), mt == t.material, acento) {
 				a.tallerMaterial(mt)
 			}
-			y += 32
 		}
-	}
-	y += 12
-	a.fUIc.Texto("MODEL", in.X, y, tenue)
-	y += 26
-	if t != nil {
+		y += float32((len(t.mats)+1)/2)*30 + 10
+		// el modelo, en tres columnas, y el giro
+		cw = (in.Width - 16) / 3
 		for i, md := range talModelos {
-			if a.chipTaller(in.X, y, in.Width, fmt.Sprintf("%d  %s", i+1, talNombreModelo[md]), md == t.modelo, cianNeon) {
+			x := in.X + float32(i%3)*(cw+8)
+			if a.chipTaller(x, y+float32(i/3)*30, cw, fmt.Sprintf("%d %s", i+1, talNombreModelo[md]), md == t.modelo, cianNeon) {
 				a.tallerModelo(md)
 			}
-			y += 32
 		}
-		y += 6
-		if a.chipTaller(in.X, y, in.Width, "R  AUTO-ROTATE", t.girar, cianNeon) {
+		if a.chipTaller(in.X+2*(cw+8), y+30, cw, "R ROTATE", t.girar, cianNeon) {
 			a.tallerGirar(!t.girar)
 		}
-		y += 44
-		a.fUIc.Texto("ENGINE", in.X, y, tenue)
-		y += 24
-		lineas := []string{}
-		switch t.estado {
-		case "listo":
-			lineas = append(lineas,
-				fmt.Sprintf("engine   %d fps", t.fpsMotor),
-				fmt.Sprintf("readback %.2f ms", t.leerMs),
-				fmt.Sprintf("on screen %d fps", t.fpsVista),
-				fmt.Sprintf("size     %d×%d", t.texW, t.texH),
-				"gl       "+strings.ToUpper(t.renderer))
-			if t.primerCua > 0 {
-				lineas = append(lineas, fmt.Sprintf("1st frame %.1f s", t.primerCua.Seconds()))
-			}
-		case "arrancando":
-			lineas = append(lineas, "starting"+strings.Repeat(".", int(a.t*2)%4))
-		default:
-			lineas = append(lineas, strings.ToUpper(t.estado))
-		}
-		for _, l := range lineas {
-			a.fUIc.Texto(l, in.X, y, textoUI)
-			y += 22
-		}
+		y += 70
+		rl.DrawRectangle(int32(in.X), int32(y), int32(in.Width), 1, rl.Color{0xb0, 0x6c, 0xff, 70})
+		y += 10
+		a.fUIc.Texto("KNOBS", in.X, y, tenue)
+		ay := "drag · click: type · right-click: reset"
+		a.fUIc.Texto(ay, in.X+in.Width-a.fUIc.Medir(ay), y, rl.Color{0x7a, 0x70, 0x8c, 140})
+		y += 28
+		a.panelPerillas(rl.Rectangle{X: in.X, Y: y, Width: in.Width - 8, Height: in.Y + in.Height - y})
 	}
 
 	// ---- centro: la vista
@@ -645,8 +649,8 @@ func (a *App) chipTaller(x, y, w float32, s string, activo bool, col rl.Color) b
 		fondo, tc = rl.Color{col.R / 6, col.G / 6, col.B / 6, 255}, textoUI
 	}
 	chaflan(b.X, b.Y, b.Width, b.Height, 5, fondo, borde)
-	a.fUIc.Texto(s, b.X+10, b.Y+3, tc)
-	return enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft)
+	a.fUIc.Texto(recortar(a.fUIc, s, b.Width-16), b.X+10, b.Y+3, tc)
+	return enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && (a.tal == nil || !a.tal.per.bloqueo)
 }
 
 // vistaTaller: la imagen del motor, ajustada al panel; arrastrar gira, la rueda acerca.
@@ -666,6 +670,12 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 		t.pedW, t.pedH = qw, qh
 		t.enviar(map[string]any{"cmd": "tam", "ancho": qw, "alto": qh})
 	}
+	defer func() { // las medidas del motor, chicas, abajo a la izquierda de la vista
+		if t.estado == "listo" && t.texW > 0 {
+			s := fmt.Sprintf("%s · engine %d fps · on screen %d fps · readback %.1f ms · %d×%d", strings.ToUpper(t.renderer), t.fpsMotor, t.fpsVista, t.leerMs, t.texW, t.texH)
+			a.fUIc.Texto(s, r.X+10, r.Y+r.Height-26, rl.Color{0x7a, 0x70, 0x8c, 170})
+		}
+	}()
 	if t.texW > 0 {
 		// el cuadro viene de abajo hacia arriba (OpenGL): se lo da vuelta al dibujarlo
 		src := rl.Rectangle{Width: float32(t.texW), Height: -float32(t.texH)}
@@ -696,7 +706,7 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 	}
 	// el mouse
 	p := rl.GetMousePosition()
-	if rl.CheckCollisionPointRec(p, r) {
+	if rl.CheckCollisionPointRec(p, r) && !t.per.bloqueo && t.per.popK == "" {
 		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
 			t.arrastre = &p
 		}

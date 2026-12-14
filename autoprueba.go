@@ -131,7 +131,7 @@ func (a *App) finCuadro() {
 //	chimu diag visor G I          abre el visor en la imagen I del grupo G
 //	chimu diag tocar X.ogg [bucle] [oir]   prueba el audio: en silencio salvo con «oir»
 //	chimu diag parar              corta lo que suena
-//	chimu diag taller [modelo X | material M.j3md | girar si|no]   la solapa del taller
+//	chimu diag taller [modelo X | material M.j3md | girar si|no | param K [V] | selector K]   la solapa del taller
 //	chimu diag scroll PX          baja el detalle
 //	chimu diag go                 aprieta GO
 func (a *App) diag(args []string) string {
@@ -189,8 +189,27 @@ func (a *App) diag(args []string) string {
 			a.tallerMaterial(args[2])
 		case "girar":
 			a.tallerGirar(args[2] == "si")
+		case "param": // diag taller param K [V…]: sin V, vuelve al de por defecto
+			v := strings.Join(args[3:], " ")
+			if len(args) == 3 {
+				if p := a.tal.perilla(args[2]); p != nil {
+					v = p.Def
+				}
+			}
+			a.tallerParam(args[2], v, true)
+		case "selector": // diag taller selector K: abre el selector de color o textura de K
+			if p := a.tal.perilla(args[2]); p != nil {
+				a.tal.per.popK, a.tal.per.popX, a.tal.per.popY = p.K, 440, 300
+				if c, ok := hexAColor(p.valor()); ok {
+					a.tal.per.popHSV, a.tal.per.popA = rl.ColorToHSV(rl.Color{R: c.R, G: c.G, B: c.B, A: 255}), c.A
+				}
+				if a.tal.per.texturas == nil {
+					a.tal.per.texturas = texturasDe(a.tal.recursos)
+				}
+				a.tal.per.antes[p.K] = p.V
+			}
 		default:
-			return "error: diag taller modelo X | material M | girar si|no"
+			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K"
 		}
 		return "ok"
 	case "scroll":

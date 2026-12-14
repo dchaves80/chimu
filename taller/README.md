@@ -59,11 +59,11 @@ Lo que quedó probado de paso:
 
 **Cuándo está:** David abre la solapa y ve la gema latiendo sobre un cubo, la gira con el mouse y cambia de forma, sin tirones.
 
-### Etapa 1 · El taller con un material
+### Etapa 1 · El taller con un material ← *en curso*
+- [x] **Panel de perillas** armado solo a partir del `.j3md` (2026-12-13): cada perilla en el orden en que está escrita, con su tipo y el comentario del archivo como explicación. Números: barra para arrastrar (Shift: fino) o clic para escribir; casillas; colores con selector (tono, saturación, brillo y `#hex` en sRGB); vectores por componente; texturas de una lista. Clic derecho: el valor por defecto. El motor precompila cada cambio: si una perilla rompe el shader, vuelve atrás y avisa. El valor que se ve es el que contesta el motor.
 - Abrir cualquier proyecto jME: encontrar el sistema de construcción (Maven o Gradle), la versión de jME y los recursos (`.j3md`, shaders, `.j3m`, texturas, modelos).
 - Lista de materiales del proyecto; elegir uno.
 - Elegir el modelo: primitivas y cualquier modelo del proyecto (`.glb`, `.gltf`, `.j3o`).
-- Panel de perillas armado solo a partir del `.j3md`: el control que corresponde a cada tipo (deslizador, color, casilla, textura), con su valor por defecto.
 - Luces de prueba (a oscuras, lámpara desde la cámara, antorcha, sol con cielo) y bloom prendido o apagado.
 - Recarga en vivo al guardar un shader, un `.j3md`, una textura o un modelo. Si no compila: el error en su archivo y línea, y sigue el último que andaba.
 - Perillas ligadas a un JSON del juego (como `gemas_brillo.json`), guardando solo esas claves.
