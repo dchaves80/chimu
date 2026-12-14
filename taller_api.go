@@ -33,12 +33,20 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller [state] [--json]   what is open: project, material, model, lights, camera, defines, knobs, errors
                                   The lab remembers where it was (material, knobs, model, light, camera) in the
                                   project's taller/sesion.json, and goes back there when it opens.
-  chimu taller open               start the lab in the background (the person's screen does not change)
-  chimu taller show               show the lab to the person (switches their screen to it); your console joins it
-  chimu taller invite ROLE        put a role's console in the lab (it is told so) · leave [ROLE]: take it out
-  chimu taller close              stop the lab's engine
+  chimu taller open               start the lab's engine in the background and open the project's module; the
+                                  person's screen does not change. Every other command opens it if needed, so this
+                                  is only to have it ready. It comes back where it was (taller/sesion.json)
+  chimu taller show               «come see»: switches the person's screen to the lab tab and puts your console in
+                                  its AGENTS panel, so you both look at the same thing. Use it when the person asks
+                                  to be shown something, never just to work (that goes by command, unseen)
+  chimu taller invite ROLE        put another role's console in the lab's AGENTS panel (that role is told what is
+                                  on screen); it is the same session as always. Example: chimu taller invite shaders
+  chimu taller leave [ROLE]       take a console out of the panel (no ROLE: yours); its session goes on as before
+  chimu taller close              stop the lab's engine (the session is saved first; «open» brings it back)
 
-  chimu taller modules            the project's jME modules · module NAME: open another one
+  chimu taller modules            the project's jME modules: each folder with a pom.xml or build.gradle that uses
+                                  jMonkeyEngine, with its resources folder and jME version. The lab opens the first;
+  chimu taller module NAME        open another one. Example: chimu taller module shaders
                                   No module yet? Any folder with this pom.xml is one (its materials go in
                                   src/main/resources/MatDefs, its shaders in src/main/resources/Shaders):
                                     <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
@@ -47,15 +55,30 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                         <artifactId>jme3-core</artifactId><version>3.10.0-stable</version></dependency></dependencies>
                                     </project>
                                   The lab never compiles your project: it only reads the pom (jME version) and the assets.
-  chimu taller materials          the module's materials (.j3md and saved .j3m) · material M.j3md|M.j3m: put it on
+  chimu taller materials          the module's materials: every .j3md (a material definition: knobs + shaders) and
+                                  every saved .j3m (a .j3md with its knobs set), relative to the resources folder
+  chimu taller material M.j3md|M.j3m   put it on the model. A .j3md opens with its knobs at their defaults; a .j3m
+                                  with what it saved. Example: chimu taller material MatDefs/Pared.j3md
                                   jME's own work too: material Common/MatDefs/Light/Lighting.j3md (or PBRLighting.j3md,
                                   Common/MatDefs/Misc/Unshaded.j3md…), to compare against or to start from
-  chimu taller material save Materials/Pared.j3m    save what is on as a .j3m (knobs and how each texture is
-                                  read, «Flip» included), relative to the module's resources; the state marks knobs
-                                  changed since (*)
-  chimu taller rescan             read the project again (new modules, materials, models, images); modules,
-                                  materials and models also rescan before answering
-  chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
+  chimu taller material save Materials/Pared.j3m    save what is on as a .j3m, the file the game loads
+                                  (assetManager.loadMaterial), relative to the module's resources. It writes every
+                                  knob with its value and, for each texture, how it is read, in the .j3m's own words:
+                                    ColorMap : Flip WrapRepeat MinTrilinear texturas/ladrillo.png
+                                  Flip: the lab loads textures upside down (flipY), like assetManager.loadTexture in
+                                  code, because that is how jME's UVs expect a .png/.jpg. A .j3m loads a texture NOT
+                                  flipped unless it says Flip, so save writes Flip on every texture the lab shows
+                                  flipped: the game then sees exactly what the lab shows. If the state says «not
+                                  flipped» for one (a .j3m without Flip, or «knob TEX --flip off»), save leaves it
+                                  out. Anisotropy has no word in a .j3m: save says so (set it in code). After saving,
+                                  the material on is that .j3m, and the state marks with * the knobs changed since.
+  chimu taller rescan             read the project again (new modules, materials, models, images, your .nodo files)
+                                  without closing the lab; «modules», «materials» and «models» also rescan first
+  chimu taller models [FILTER]    the project's models (.glb, .gltf, .j3o, .obj), filtered by words in the path.
+                                  Example: chimu taller models pared
+  chimu taller model cube|sphere|plane|cylinder|torus|PATH   put the material on a built-in shape or on a model of
+                                  the project (centered, the camera frames its size; it reloads when re-exported).
+                                  Example: chimu taller model modelos/pared/pared.glb
   chimu taller model --info       per piece: triangles, the file's material, box in meters, each attribute and its
                                   range (position, normal, tangent and its w sign, UV0, UV1, vertex color), empty nodes
   chimu taller view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|off
@@ -64,7 +87,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller view node ID[.OUTPUT]   what comes out of a node of the open graph, big on the model (its small
                                   view, without light): «view node n3» its first output, «view node n4.u» that
                                   one. It follows the graph and the knobs as they change; «view off» goes back
-  chimu taller code [vert|frag]   the shader as compiled: #imports inside, the defines on, the GLSL version
+  chimu taller code [vert|frag]   the shader as the GPU gets it: #imports pasted in, the defines that are on and
+                                  the GLSL version; to see what a define or an import really does (default: frag)
   chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
                                   A comment in the .j3md gives a number its range and step for the slider:
                                     // humedad que sube desde el piso [0..1]      // alto en metros [0..2.5 step 0.05]
@@ -80,6 +104,9 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   Example: chimu taller knob ColorMap --flip off
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
                                   [--at X Y Z] [--follow model|camera] [--ambient auto|on|off]
+                                  Naming a light (even the one on) puts it back as it comes: direction, color and
+                                  strength; without a name, the options adjust the light that is on. --intensity
+                                  scales its color (0: off; raising it again brings the color back).
                                   where the main light comes from (pitch 5: grazing), its color and strength; --at puts
                                   a point light (torch) somewhere; --follow camera turns it with the view; --ambient:
                                   see «chimu taller ambient» below. Without a name it adjusts the light that is on. In the
@@ -101,7 +128,9 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   probe). on / off: always. It stays when the light changes; the state warns when
                                   it is lowering the environment and by how much. Also «light --ambient auto|on|off».
                                   (Before req005, «env on|off» / «light --env on|off» was this switch.)
-  chimu taller bloom on|off       rotate on|off
+  chimu taller bloom on|off       the glow filter (what makes Glow shine), as the game sets it if its code has one
+                                  (intensity and mode are read from it). Example: chimu taller bloom off
+  chimu taller rotate on|off      turn the model by itself (a camera you set stops it)
   chimu taller camera YAW PITCH [DIST] [--at X Y Z] [--ortho|--persp]   degrees and meters; --at is the point it
                                   looks at, in the model file's meters. A camera you set stops the rotation.
   chimu taller camera front|back|left|right|top [DIST]    quick views · camera save NAME · camera NAME ·
@@ -113,7 +142,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                       "grupo": "gemas",  (the variants: ruby, gold…; "" if none)
                                       "objeto": "",      (no group: the object with the keys; "" = the root)
                                       "params": {"Color": "color", "Brillo": "brillo"}}]}   (knob → key)
-  chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
+  chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…), take that one's values.
+                                  Example: chimu taller variant esmeralda
   chimu taller photo FILE.png [--size WxH] [--time SECONDS]
                                   what the lab shows right now (the same frame the person sees); --size draws it at
                                   that size (then the view goes back), --time freezes the shaders' g_Time for it, so
@@ -138,7 +168,13 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
   chimu taller node name ID "NAME"   what that node is in this graph (no NAME: without it). It shows in the
                                   editor («Humedad de la base · Mix»), in «chimu taller graph» and in the code
   chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
-  chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME · node move ID X Y
+  chimu taller unwire n5.a        take out the wire that goes into that input
+  chimu taller node rm ID         take a node out (and its wires)
+  chimu taller node set ID INPUT VALUE   the value of an input with no wire, or of a param. Example:
+                                  chimu taller node set n4 speed 2.5 · chimu taller node set n2 value #d850f0
+  chimu taller node knob ID NAME  that node's params become a knob of the material, called NAME (what the person
+                                  and the game move); without NAME it stops being a knob
+  chimu taller node move ID X Y   its place in the editor (only how it looks)
   chimu taller node code ID [--file F | --reset]          see or replace a node's own GLSL code
                                   (in the tab, «SAVE AS NEW NODE» turns that code into a node of the project)
   Your own nodes: a node type is a text file; the project's go in <project>/taller/nodos/NAME.nodo (NAME is
@@ -194,8 +230,11 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
     If the graph uses tangents, vertex color or a second UV and the model shown has none, it says WARNING
     («the graph uses vertex colors (n2) and sphere does not have them») instead of showing black.
     Output treats what it gets as a color (0.5 shows as sRGB 0.73); «view color.r» shows the raw number.
-  chimu taller graph code         the generated shader (the live one, outside the game)
-  chimu taller graph save         write the graph and its material into the game
+  chimu taller graph code         the shader the graph generates right now: the live one, kept in the lab's own
+                                  folder, not in the game; it changes with every node, wire or value
+  chimu taller graph save         write it into the game: MatDefs/NAME.graph.json (the graph), NAME.j3md and
+                                  Shaders/NAME.vert, NAME.frag and NAMEGlow.frag in the module. Until then nothing of
+                                  the game changes
   A graph is a file: <module resources>/MatDefs/NAME.graph.json (next to its .j3md). You can also write one and
   «graph open NAME». «chimu taller graphs» also lists Chimu's examples (Holograma, GemaQueLate). The format:
     {"name": "GemaQueLate",
@@ -218,7 +257,9 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
   chimu taller vs REV | off       show the material with the files as they were in commit REV (HEAD~1, a hash,
                                   a tag): shaders, .j3md, .j3m, textures and models of the module that changed
                                   since; the knobs stay as now. The view says THEN while it lasts; off goes back
-  chimu taller measure FILE.png [X Y W H]           mean color of a zone (fractions 0–1 or pixels)
+  chimu taller measure FILE.png [X Y W H]           the mean color of a zone (#rrggbb and L*), its brightest
+                                  pixel and how much is clipped; the zone in fractions 0–1 or pixels (default: all).
+                                  Example: chimu taller measure foto.png 0.4 0.4 0.2 0.2
   chimu taller compare A.png B.png [X Y W H]        ΔE between the zones' mean colors, and how many pixels changed;
                                   with two lab photos, a WARNING if they were taken with a different environment or light
                                   Example: chimu taller compare antes.png despues.png 0.25 0.25 0.5 0.5
@@ -550,10 +591,7 @@ func (a *App) ordenTaller(o orden) string {
 			if !ok {
 				return "error: light is studio, dark, lamp, torch or sun (then options: chimu taller --help)"
 			}
-			if l == t.luz {
-				t.anotar(actor + ": light → " + talNombreLuz[l] + " (it was already)")
-			}
-			a.tallerLuz(l)
+			a.tallerLuz(l) // nombrar la luz la pone como viene, aunque ya estuviera (sin nombre se ajusta la que está)
 			opc = args[2:]
 		}
 		if len(opc) == 0 && arg == "" {

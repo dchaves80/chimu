@@ -857,12 +857,17 @@ func (a *App) tallerMaterial(m string) {
 
 func (a *App) tallerLuz(l string) {
 	t := a.tal
-	if t == nil || l == t.luz {
+	if t == nil {
 		return
 	}
+	misma := l == t.luz
 	t.luz, t.luzAj = l, nil
-	t.enviar(map[string]any{"cmd": "luz", "nombre": l})
-	t.anotar(t.yo() + ": light → " + talNombreLuz[l])
+	t.enviar(map[string]any{"cmd": "luz", "nombre": l}) // la misma otra vez: vuelve a como viene (dirección, color, fuerza)
+	if misma {
+		t.anotar(t.yo() + ": light → " + talNombreLuz[l] + " (again: back to how it comes)")
+	} else {
+		t.anotar(t.yo() + ": light → " + talNombreLuz[l])
+	}
 }
 
 func (a *App) tallerBloom(si bool) {

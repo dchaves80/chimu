@@ -115,6 +115,8 @@ public final class Motor extends SimpleApplication {
     // la luz ajustada a mano (req003): null = la de la luz elegida
     private Float luzYaw, luzPitch, luzFuerza;
     private ColorRGBA luzColor;
+    /** El color de fábrica de la luz principal: --intensity escala desde acá (con 0 el color queda negro y no se pierde). */
+    private ColorRGBA luzColorFabrica;
     private Vector3f luzEn;
     private boolean luzCamara, ambiente = true;
     /**
@@ -336,6 +338,8 @@ public final class Motor extends SimpleApplication {
         luzEn = null;
         luzCamara = false;
         for (var l : luces) rootNode.addLight(l);
+        var principal = luzPrincipal();
+        luzColorFabrica = principal != null ? principal.getColor().clone() : null;
         viewPort.setBackgroundColor(fondo);
         fondoLuz = fondo;
         luz = nombre;
@@ -1300,7 +1304,7 @@ public final class Motor extends SimpleApplication {
             evento("aviso", "msg", "WARNING the light «" + luz + "» has no main light to move (only ambient): use studio, sun, lamp or torch");
         }
         if (p != null && (luzColor != null || luzFuerza != null)) {
-            ColorRGBA c = luzColor != null ? luzColor.clone() : p.getColor().clone();
+            ColorRGBA c = luzColor != null ? luzColor.clone() : luzColorFabrica != null ? luzColorFabrica.clone() : p.getColor().clone();
             if (luzColor != null && luzFuerza == null) c.multLocal(1f);
             if (luzFuerza != null) { float m = Math.max(c.r, Math.max(c.g, c.b)); if (m > 0) c.multLocal(luzFuerza / m); }
             c.a = 1;
