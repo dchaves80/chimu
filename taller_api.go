@@ -51,7 +51,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   jME's own work too: material Common/MatDefs/Light/Lighting.j3md (or PBRLighting.j3md,
                                   Common/MatDefs/Misc/Unshaded.j3md…), to compare against or to start from
   chimu taller material save Materials/Pared.j3m    save what is on as a .j3m (knobs and how each texture is
-                                  read), relative to the module's resources; the state marks knobs changed since (*)
+                                  read, «Flip» included), relative to the module's resources; the state marks knobs
+                                  changed since (*)
   chimu taller rescan             read the project again (new modules, materials, models, images); modules,
                                   materials and models also rescan before answering
   chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
@@ -71,8 +72,12 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   named like data (normal, rugosidad, ao, mascara, altura…) on an sRGB knob warns.
                                   A knob bound to the game's JSON is saved there, unless --try
   chimu taller knob TEX [PATH] [--wrap repeat|clamp|mirror|U/V] [--filter nearest|linear|trilinear] [--aniso 1-16]
-                                  how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
-                                  only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH)
+                    [--flip on|off]   how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
+                                  only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH).
+                                  --flip: the image upside down (flipY), on by default like assetManager.loadTexture in
+                                  code; a .j3m without «Flip» opens it off. The state says «flipped (Flip)» or «not
+                                  flipped»; «material save» writes Flip when it is on, so the .j3m looks the same.
+                                  Example: chimu taller knob ColorMap --flip off
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
                                   [--at X Y Z] [--follow model|camera] [--ambient auto|on|off]
                                   where the main light comes from (pitch 5: grazing), its color and strength; --at puts
@@ -476,7 +481,7 @@ func (a *App) ordenTaller(o orden) string {
 			switch {
 			case x == "--try" || x == "--probar":
 				probar = true
-			case x == "--wrap" || x == "--filter" || x == "--aniso":
+			case x == "--wrap" || x == "--filter" || x == "--aniso" || x == "--flip":
 				if i+1 >= len(args) {
 					return "error: " + x + " needs a value (chimu taller --help)"
 				}
@@ -500,7 +505,7 @@ func (a *App) ordenTaller(o orden) string {
 			} else if len(op) == 0 {
 				l = leerLectura(p.Def)
 			}
-			if err := l.conOpciones(op["--wrap"], op["--filter"], op["--aniso"]); err != nil {
+			if err := l.conOpciones(op["--wrap"], op["--filter"], op["--aniso"], op["--flip"]); err != nil {
 				return "error: " + err.Error()
 			}
 			if l.Ruta == "" && len(op) > 0 {
@@ -508,7 +513,7 @@ func (a *App) ordenTaller(o orden) string {
 			}
 			v = l.Valor()
 		} else if len(op) > 0 {
-			return "error: --wrap, --filter and --aniso are for texture knobs"
+			return "error: --wrap, --filter, --aniso and --flip are for texture knobs"
 		}
 		if probar { // a prueba: no se guarda en el JSON ligado
 			t.noGuardar = true

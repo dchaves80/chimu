@@ -122,7 +122,7 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 **Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
 
 ### Pedidos de los equipos
-- [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. El `.j3m` llegó con el req003.
+- [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. El `.j3m` llegó con el req003. Después (lo pidió Shaders, 2026-12-14): `--flip on|off` y el estado dice si la imagen se lee dada vuelta; `material save` escribe `Flip` cuando lo está (antes no, y el `.j3m` guardado se veía distinto).
 - [x] **req004, grafos a la par del shader a mano** (Shaders, de demo-shaders), tandas 1 a 4 (2026-12-14):
   - **Los errores:** `graph from` copia la línea de luz (`LightMode`) y los `-LINEAR`; un comando nunca queda
     colgado (el error vuelve enseguida, y a los 45 s como mucho); si el grafo convertido no compila, la pantalla

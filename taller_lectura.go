@@ -15,10 +15,14 @@ type Lectura struct {
 	WrapU, WrapV string // Repeat, EdgeClamp, MirroredRepeat ("" = lo de jME: EdgeClamp)
 	Min, Mag     string // los filtros de jME ("" = Trilinear y Bilinear)
 	Aniso        int
+	NoFlip       bool // la imagen no se lee dada vuelta («NoFlip»; en un .j3m, sin «Flip»). Por defecto sí, como loadTexture
 	Ruta         string
 }
 
 func esPalabraLectura(w string) bool {
+	if w == "Flip" || w == "NoFlip" {
+		return true
+	}
 	if strings.HasPrefix(w, "Aniso") {
 		return len(w) > 5 && w[5] >= '0' && w[5] <= '9'
 	}
@@ -51,6 +55,10 @@ func leerLectura(v string) Lectura {
 			l.Mag = w[3:]
 		case strings.HasPrefix(w, "Aniso"):
 			l.Aniso, _ = strconv.Atoi(w[5:])
+		case w == "NoFlip":
+			l.NoFlip = true
+		case w == "Flip":
+			l.NoFlip = false
 		}
 	}
 	l.Ruta = strings.Join(ps[i:], " ")
@@ -85,6 +93,9 @@ func (l Lectura) Valor() string {
 	if l.Aniso > 1 {
 		ws = append(ws, fmt.Sprintf("Aniso%d", l.Aniso))
 	}
+	if l.NoFlip {
+		ws = append([]string{"NoFlip"}, ws...)
+	}
 	return strings.TrimSpace(strings.Join(ws, " ") + " " + l.Ruta)
 }
 
@@ -116,11 +127,23 @@ func (l Lectura) Humano() string {
 	if l.Aniso > 1 {
 		s += fmt.Sprintf(" · aniso %d", l.Aniso)
 	}
+	if l.NoFlip {
+		s += " · not flipped"
+	} else {
+		s += " · flipped (Flip)"
+	}
 	return s
 }
 
 // conOpciones: aplica --wrap/--filter/--aniso sobre una lectura. wrap: «repeat» o «repeat/clamp» (U/V).
-func (l *Lectura) conOpciones(wrap, filtro, aniso string) error {
+func (l *Lectura) conOpciones(wrap, filtro, aniso, flip string) error {
+	if flip != "" {
+		si, ok := siNo(flip)
+		if !ok {
+			return fmt.Errorf("--flip on|off")
+		}
+		l.NoFlip = !si
+	}
 	if wrap != "" {
 		uv := strings.SplitN(strings.ToLower(wrap), "/", 2)
 		u, ok := wrapCLI[uv[0]]

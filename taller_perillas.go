@@ -545,9 +545,9 @@ func (a *App) cajaTextura(p *Perilla, r rl.Rectangle, clic bool) {
 					if b.sig == "" {
 						b.sig = "clamp"
 					}
-					n.conOpciones(b.sig, "", "")
+					n.conOpciones(b.sig, "", "", "")
 				} else {
-					n.conOpciones("", b.sig, "")
+					n.conOpciones("", b.sig, "", "")
 				}
 				a.tallerParam(p.K, n.Valor(), true)
 				return

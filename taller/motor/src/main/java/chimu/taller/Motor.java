@@ -1016,6 +1016,8 @@ public final class Motor extends SimpleApplication {
         com.jme3.texture.Texture.MinFilter min;
         com.jme3.texture.Texture.MagFilter mag;
         int aniso;
+        /** Si la imagen se lee dada vuelta (flipY): null = la de jME por código (loadTexture: sí). «NoFlip» = no. */
+        Boolean flip;
 
         static Lectura de(String v) {
             Lectura l = new Lectura();
@@ -1023,7 +1025,9 @@ public final class Motor extends SimpleApplication {
             int i = 0;
             for (; i < ps.length - 1; i++) {
                 String w = ps[i];
-                if (w.startsWith("Wrap")) {
+                if (w.equals("Flip")) l.flip = true;
+                else if (w.equals("NoFlip")) l.flip = false;
+                else if (w.startsWith("Wrap")) {
                     String eje = w.endsWith("_S") ? "S" : w.endsWith("_T") ? "T" : "";
                     String modo = w.substring(4, w.length() - (eje.isEmpty() ? 0 : 2));
                     com.jme3.texture.Texture.WrapMode m = com.jme3.texture.Texture.WrapMode.valueOf(modo);
@@ -1064,7 +1068,15 @@ public final class Motor extends SimpleApplication {
             if (tx.getMinFilter() != com.jme3.texture.Texture.MinFilter.Trilinear) b.append("Min").append(tx.getMinFilter()).append(' ');
             if (tx.getMagFilter() != com.jme3.texture.Texture.MagFilter.Bilinear) b.append("Mag").append(tx.getMagFilter()).append(' ');
             if (tx.getAnisotropicFilter() > 1) b.append("Aniso").append(tx.getAnisotropicFilter()).append(' ');
+            if (tx.getKey() instanceof com.jme3.asset.TextureKey tk && !tk.isFlipY()) b.insert(0, "NoFlip ");
             return b.toString();
+        }
+
+        /** La textura de la ruta, dada vuelta o no (como «Flip» en un .j3m; por defecto sí, como loadTexture). */
+        static com.jme3.texture.Texture cargar(Lectura l) {
+            var key = new com.jme3.asset.TextureKey(l.ruta, l.flip == null || l.flip);
+            key.setGenerateMips(true);
+            return ASSETS.loadTexture(key);
         }
     }
 
@@ -1170,7 +1182,7 @@ public final class Motor extends SimpleApplication {
             case Vector2 -> { float[] f = flotantes(v, 2); m.setVector2(k, new Vector2f(f[0], f[1])); }
             case Texture2D -> {
                 Lectura l = Lectura.de(v);
-                com.jme3.texture.Texture tx = ASSETS.loadTexture(l.ruta);
+                com.jme3.texture.Texture tx = Lectura.cargar(l);
                 l.aplicar(tx);
                 m.setTexture(k, tx);
                 usada(l.ruta);
@@ -1566,7 +1578,8 @@ public final class Motor extends SimpleApplication {
         if (o == null) return null;
         if (o instanceof com.jme3.texture.Texture t) {
             if (t.getKey() == null) return null;
-            String ops = Lectura.texto(t);
+            String ops = Lectura.texto(t).replace("NoFlip ", "");
+            if (t.getKey() instanceof com.jme3.asset.TextureKey tk && tk.isFlipY()) ops = "Flip " + ops; // como se ve en el taller
             if (ops.contains("Aniso")) { // el .j3m no tiene anisotropía
                 sinJ3m.add(p.getName() + ": anisotropy is not part of a .j3m (set it in code)");
                 ops = ops.replaceAll("Aniso\\d+ ", "");
