@@ -126,10 +126,16 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 - [x] **req003, armar un shader desde cero** (Shaders, de demo-shaders): el material como `.j3m` y la sesión recordada en `taller/sesion.json`; las luces a la vista y regulables (de dónde viene, color, intensidad, posición, con el modelo o con la cámara, la ambiente); fotos de tamaño fijo y con el tiempo quieto; cámara con punto de mira, vistas rápidas, sin perspectiva y con nombre; `model --info`; vistas de control (normales, tangentes, UV, color de vértice, alambre, una textura plana); releer el proyecto; el shader compilado con sus defines; el rango de una perilla en su comentario y el espacio de color de cada textura.
 
 ### Etapa 4 · Comparar
-- Variantes una al lado de la otra (mismo modelo, otras perillas o shaders), o A/B con una tecla.
-- El mismo material sobre varias formas a la vez.
-- Contra una versión anterior del proyecto (un commit de git).
-- Cada paso del shader explicado en palabras, para quien no programa.
+Primero para el agente (David, 2026-12-14: «implementalo para la IA»): él ve fotos, así que la
+comparación sale en **una sola imagen**.
+- [x] `chimu taller sheet K V1 V2 …`: una columna por valor de la perilla, con la misma cámara, luz y
+      tiempo; debajo de cada celda, su ΔE contra la primera. También imprime los números.
+- [x] `--shapes [cube sphere …]`: una fila por forma, cada una entera y de tres cuartos.
+- [x] `chimu taller vs REV | off` y `sheet --vs REV`: el material con los archivos como eran en un
+      commit (los que cambiaron desde entonces, también lo no commiteado), al lado del de ahora. La
+      vista dice THEN mientras dura; las perillas quedan como ahora (un .j3m que cambió viene como era).
+- [ ] La vista partida en vivo para David (2–4 cuadros, A/B con una tecla).
+- [ ] Cada paso del shader explicado en palabras, para quien no programa.
 
 **Cuándo está:** David compara tres variantes de la gema, y la de hoy contra la de ayer, sin salir del taller.
 

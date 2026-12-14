@@ -746,6 +746,9 @@ func cliente(args []string) int {
 		if len(args) > 1 && (args[1] == "variants" || args[1] == "variantes") {
 			return variantesCLI(args[2:])
 		}
+		if len(args) > 1 && (args[1] == "sheet" || args[1] == "hoja") {
+			return hojaCLI(args[2:])
+		}
 	}
 	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
 	if err != nil {

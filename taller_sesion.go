@@ -85,7 +85,7 @@ func (t *Taller) sesionAhora() sesionTaller {
 // guardarSesion: una vez por segundo como mucho, y solo si cambió algo (y ya se volvió a la sesión anterior).
 func (a *App) guardarSesion() {
 	t := a.tal
-	if t == nil || t.estado != "listo" || !t.sesionLista || t.raiz == "" || time.Since(t.sesionCuando) < time.Second {
+	if t == nil || t.estado != "listo" || !t.sesionLista || t.raiz == "" || t.vs != "" || time.Since(t.sesionCuando) < time.Second {
 		return
 	}
 	t.sesionCuando = time.Now()

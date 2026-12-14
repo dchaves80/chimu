@@ -97,6 +97,14 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
 
   chimu taller variants K V1 V2 [V3…] [--dir DIR]   one photo per value of knob K (the knob goes back),
                                   and an opciones.json ready for «chimu elegir» (run that in the background)
+  chimu taller sheet [K V1 V2 …] [--vs REV] [--shapes [cube sphere …]] [--out F.png] [--cell WxH] [--time T]
+                                  ONE image to compare, to look at: a column per value of knob K (or REV and
+                                  now), a row per shape (or the model shown); same camera, light and time in
+                                  every cell, and under each one its ΔE against the first column. Prints the
+                                  numbers too. Everything goes back as it was. Default: taller-hojas/….png
+  chimu taller vs REV | off       show the material with the files as they were in commit REV (HEAD~1, a hash,
+                                  a tag): shaders, .j3md, .j3m, textures and models of the module that changed
+                                  since; the knobs stay as now. The view says THEN while it lasts; off goes back
   chimu taller measure FILE.png [X Y W H]           mean color of a zone (fractions 0–1 or pixels)
   chimu taller compare A.png B.png [X Y W H]        ΔE between the zones' mean colors, and how many pixels changed
 
@@ -116,7 +124,7 @@ var talSubordenes = map[string]string{
 	"grafo": "grafo", "graph": "grafo", "grafos": "grafos", "graphs": "grafos", "nodos": "nodos", "nodes": "nodos",
 	"nodo": "nodo", "node": "nodo", "cable": "cable", "wire": "cable", "soltar": "soltar", "unwire": "soltar",
 	"codigo": "codigo", "code": "codigo", "vista": "vista", "view": "vista", "releer": "releer", "rescan": "releer",
-	"env": "entorno", "entorno": "entorno",
+	"env": "entorno", "entorno": "entorno", "vs": "vs", "versus": "vs",
 	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
@@ -512,6 +520,10 @@ func (a *App) ordenTaller(o orden) string {
 			return "error: no variant «" + arg + "»: " + strings.Join(t.lg.variantes, ", ")
 		}
 		a.elegirVariante(arg, false)
+	case "vs":
+		if r := a.ordenVs(arg, actor); r != "" {
+			return r
+		}
 	case "foto":
 		if arg == "" || !strings.HasSuffix(strings.ToLower(arg), ".png") {
 			return "error: photo FILE.png [--size WxH] [--time SECONDS]"
@@ -764,6 +776,9 @@ func (a *App) estadoTaller() string {
 		}
 		fmt.Fprintf(&b, "shader: %s · defines on: %s  (chimu taller code)\n", t.glsl, d)
 	}
+	if t.vs != "" {
+		fmt.Fprintf(&b, "VS: showing %s, not now («chimu taller vs off» goes back)\n", t.vs)
+	}
 	if t.vista != "" {
 		fmt.Fprintf(&b, "VIEW: %s (a check view over the material; «chimu taller view off» goes back)\n", t.vista)
 	}
@@ -851,7 +866,7 @@ func (a *App) estadoTallerJSON() string {
 	}
 	o := map[string]any{"abierto": true, "estado": t.estado, "jme": t.jme, "visible": a.vistaTal, "modulo": t.mod.Nombre,
 		"material": t.material, "pedido": t.pedido, "error": t.msg, "codigo": t.codigo, "modelo": t.modelo,
-		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps,
+		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps, "vs": t.vs, "radio": t.radio,
 		"luces": t.lucesTxt, "luz_sigue": t.luzSigue, "luz_ajuste": t.luzAj, "modo_luz": t.modoLuz, "luces_llegan": t.llegan,
 		"defines": t.defines, "glsl": t.glsl, "vista": t.vista, "camaras": t.camaras}
 	if l := t.lg.liga; l != nil {

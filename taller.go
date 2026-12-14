@@ -119,10 +119,13 @@ type Taller struct {
 	noGuardar bool // una perilla a prueba: no va al JSON ligado
 	// el grafo de nodos abierto (taller_grafo.go) y la carpeta del shader temporal
 	gr      estadoGrafo
+	vs      string // chimu taller vs REV: el commit que se está mostrando («abc1234 «msg» (hace 2 días)»)
+	vsDir   string // sus archivos, fuera del juego
 	trabajo string
 	lz      estadoLienzo // el lienzo de nodos (taller_lienzo.go)
 	pend    map[int64]*pendienteTaller
 	cam     map[string]any // la cámara, como la contó el motor
+	radio   float64        // el radio del modelo que se ve (metros)
 	// req003 (taller_sesion.go)
 	sesionPend    *sesionTaller // la sesión anterior: lo que va por orden cuando el motor está listo
 	sesionLista   bool          // ya se volvió a ella: desde ahora se guarda
@@ -382,6 +385,9 @@ func (a *App) cerrarTaller() {
 	}
 	a.tal, a.vistaTal = nil, false
 	a.vencerEsperas(t, "the lab was closed")
+	if t.vsDir != "" {
+		os.RemoveAll(t.vsDir)
+	}
 	t.enviar(map[string]any{"cmd": "salir"})
 	if t.in != nil {
 		t.in.Close()
@@ -475,6 +481,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.fpsMotor, t.leerMs = int(f("fps")), f("leer_ms")
 	case "modelo":
 		t.modelo = s("nombre")
+		t.radio, _ = ev["radio"].(float64)
 		if l := t.lg.liga; l != nil && l.Grupo != "" { // gema_oro.glb → la variante oro
 			for _, v := range t.lg.variantes {
 				if v != t.lg.variante && strings.Contains(normal(filepath.Base(t.modelo)), normal(v)) {
@@ -1007,7 +1014,13 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 				a.fUIc.Texto(l, r.X+30, r.Y+r.Height/2+14+float32(i)*22, tenue)
 			}
 		}
-	} else if t.msg != "" {
+	} else if t.vs != "" {
+		// mostrando otro commit: que no se confunda con el de ahora
+		rl.DrawRectangleRec(rl.Rectangle{X: r.X, Y: r.Y, Width: r.Width, Height: 34}, rl.Color{40, 26, 0, 235})
+		rl.DrawRectangle(int32(r.X), int32(r.Y+32), int32(r.Width), 2, ambarUI)
+		a.fUIc.Texto(recortar(a.fUIc, "THEN · "+t.vs+" · chimu taller vs off", r.Width-40), r.X+20, r.Y+7, ambarUI)
+	}
+	if t.msg != "" && t.vs == "" {
 		// arriba de la vista: qué no compila, y que se sigue viendo el último que andaba
 		ls := acomodar(a.fUIc, t.msg, r.Width-40)
 		cod := []string{}

@@ -228,9 +228,7 @@ public final class Motor extends SimpleApplication {
         setDisplayFps(false);
         if (flyCam != null) flyCam.setEnabled(false);
         // los recursos del proyecto, leídos de donde están; el classpath (Common/… de jME) al final
-        assetManager.unregisterLocator("/", ClasspathLocator.class);
-        for (Path r : carpetas()) assetManager.registerLocator(r.toString(), FileLocator.class);
-        assetManager.registerLocator("/", ClasspathLocator.class);
+        registrarCarpetas();
 
         relojShader = new Reloj();
         renderManager.setTimer(relojShader);
@@ -700,6 +698,52 @@ public final class Motor extends SimpleApplication {
     }
 
     /** Donde se buscan los assets, en orden: las carpetas de recursos y la raíz del proyecto. */
+    // ---------- otro commit (chimu taller vs REV) ----------
+
+    private Path superpuesta;                   // los archivos como eran en REV: se leen antes que los de ahora
+    private List<String> superpuestos = List.of();
+    private Material matAntesDeSuperponer;      // el de ahora, tal cual, para volver
+    private String j3mAntesDeSuperponer;
+    private final List<String> registradas = new ArrayList<>();
+
+    /** Las carpetas de assets, en orden: la de otro commit (si hay), el trabajo, los recursos, la raíz; el classpath al final. */
+    private void registrarCarpetas() {
+        for (String r : registradas) assetManager.unregisterLocator(r, FileLocator.class);
+        assetManager.unregisterLocator("/", ClasspathLocator.class);
+        registradas.clear();
+        if (superpuesta != null) registradas.add(superpuesta.toString());
+        for (Path r : carpetas()) registradas.add(r.toString());
+        for (String r : registradas) assetManager.registerLocator(r, FileLocator.class);
+        assetManager.registerLocator("/", ClasspathLocator.class);
+    }
+
+    /** Muestra el material con los archivos de otro commit (dir) o vuelve al de ahora (dir null), con sus perillas de ahora. */
+    private void superponer(Path dir, List<String> archivos) {
+        boolean deArchivo = modelo.contains("/") || modelo.contains(".");
+        if (dir != null) {
+            if (superpuesta == null) {
+                matAntesDeSuperponer = mat;
+                j3mAntesDeSuperponer = material.endsWith(".j3m") ? material : null;
+            }
+            superpuesta = dir;
+            superpuestos = archivos;
+            registrarCarpetas();
+            cambiados.addAll(archivos); // como si esos archivos hubieran cambiado: se rearma con los de entonces
+            recargar();
+            return;
+        }
+        if (superpuesta == null) return;
+        boolean modeloToco = deArchivo && superpuestos.stream().anyMatch(x -> x.equals(modelo) || x.matches(".*\\.(glb|gltf|bin|j3o|obj|mtl)$"));
+        superpuesta = null;
+        superpuestos = List.of();
+        registrarCarpetas();
+        assetManager.clearCache();
+        if (modeloToco) cargarModelo(modelo);
+        if (matAntesDeSuperponer != null) probar(matAntesDeSuperponer, j3mAntesDeSuperponer);
+        matAntesDeSuperponer = null;
+        evento("recargado", "archivos", "back to now");
+    }
+
     List<Path> carpetas() {
         List<Path> l = new ArrayList<>();
         if (trabajo != null) l.add(trabajo);
@@ -799,7 +843,7 @@ public final class Motor extends SimpleApplication {
         // un .j3m que cambió en el disco (lo editó alguien): manda el archivo
         if (material.endsWith(".j3m") && lista.contains(material)) {
             ponerMaterial(material, new LinkedHashMap<>());
-            evento("releido", "def", material);
+            if (superpuesta == null) evento("releido", "def", material); // el de otro commit no es lo guardado
             if (mat != null) evento("recargado", "archivos", que);
             return;
         }
@@ -1574,6 +1618,11 @@ public final class Motor extends SimpleApplication {
                 case "info" -> evento("info", "texto", infoModelo());
                 case "vista" -> ponerVista(o.get("modo").getAsString(), o.has("k") ? o.get("k").getAsString() : "");
                 case "codigo" -> evento("codigo", "texto", codigoCompilado(o.has("cual") ? o.get("cual").getAsString() : "frag"));
+                case "superponer" -> { // {"dir": carpeta | null, "archivos": [...]}: chimu taller vs REV | off
+                    List<String> as = new ArrayList<>();
+                    if (o.has("archivos")) for (var x : o.getAsJsonArray("archivos")) as.add(x.getAsString());
+                    superponer(o.has("dir") && !o.get("dir").isJsonNull() ? Path.of(o.get("dir").getAsString()) : null, as);
+                }
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }
