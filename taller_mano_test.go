@@ -19,11 +19,13 @@ func TestMaterialAMano(t *testing.T) {
 	esc("MatDefs/Cristal.j3md", `MaterialDef Cristal {
     MaterialParameters {
         Texture2D ColorMap
+        Texture2D NormalMap -LINEAR // relieve [lineal]
         Color Color : 1.0 0.5 0.2 1.0
         // cuánto late
         Float Late : 0.3
     }
     Technique {
+        LightMode SinglePassAndImageBased
         VertexShader GLSL150 GLSL100 : Shaders/Cristal.vert
         FragmentShader GLSL150 GLSL100 : Shaders/Cristal.frag
         WorldParameters {
@@ -55,7 +57,7 @@ func TestMaterialAMano(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tp.Params) != 3 || tp.Params[1].Nombre != "Color" || tp.Params[1].J3md != "Color" || tp.Mano.Glow == nil {
+	if len(tp.Params) != 4 || tp.Params[2].Nombre != "Color" || tp.Params[2].J3md != "Color" || tp.Mano.Glow == nil {
 		t.Fatalf("params %+v glow %v", tp.Params, tp.Mano.Glow)
 	}
 	tipos, _ := tiposDeNodo("")
@@ -95,5 +97,49 @@ func TestMaterialAMano(t *testing.T) {
 	}
 	if _, err := generarMini(g, tipos); err != nil {
 		t.Error("mini:", err)
+	}
+}
+
+// Lo que un material a mano trae y el grafo tiene que llevar tal cual: el LightMode (sin él, NB_LIGHTS no existe),
+// el -LINEAR de una textura de datos y el comentario de cada perilla (su explicación y su rango).
+func TestManoLlevaLoSuyo(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "MatDefs"), 0o755)
+	os.MkdirAll(filepath.Join(d, "Shaders"), 0o755)
+	os.WriteFile(filepath.Join(d, "MatDefs/Muro.j3md"), []byte(`MaterialDef Muro {
+    MaterialParameters {
+        // relieve fino (lineal)
+        Texture2D NormalMap -LINEAR
+        // cuánto moja [0..1]
+        Float Mojado : 0.8
+    }
+    Technique {
+        LightMode SinglePassAndImageBased
+        VertexShader GLSL300 GLSL150 GLSL100 : Shaders/Muro.vert
+        FragmentShader GLSL300 GLSL150 GLSL100 : Shaders/Muro.frag
+        WorldParameters {
+            WorldViewProjectionMatrix
+        }
+    }
+}
+`), 0o644)
+	os.WriteFile(filepath.Join(d, "Shaders/Muro.vert"), []byte("uniform mat4 g_WorldViewProjectionMatrix;\nattribute vec3 inPosition;\nvoid main() { gl_Position = g_WorldViewProjectionMatrix * vec4(inPosition, 1.0); }\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "Shaders/Muro.frag"), []byte("uniform vec4 g_LightData[NB_LIGHTS];\nuniform float m_Mojado;\nvoid main() { gl_FragColor = vec4(m_Mojado); }\n"), 0o644)
+	tp, err := leerMano([]string{d}, "MatDefs/Muro.j3md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tipos, _ := tiposDeNodo("")
+	tipos[tp.ID] = tp
+	g := &Grafo{Nombre: "MuroGrafo", Nodos: []NodoGrafo{{ID: "n1", Tipo: "output"}, {ID: "n2", Tipo: tp.ID}},
+		Cables: []Cable{{De: "n2.rgb", A: "n1.color"}}}
+	gen, err := generar(g, tipos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"LightMode SinglePassAndImageBased", "Texture2D NormalMap -LINEAR", "// cuánto moja [0..1]", "Float Mojado : 0.8"} {
+		if !strings.Contains(gen.J3md, want) {
+			t.Errorf("the graph's .j3md lost %q:\n%s", want, gen.J3md)
+		}
 	}
 }

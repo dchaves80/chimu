@@ -45,7 +45,9 @@ type Puerto struct {
 	Nombre string `json:"name"`
 	Tipo   string `json:"type"` // float, vec2, vec3, vec4; en las perillas también color y texture
 	Def    string `json:"default,omitempty"`
-	J3md   string `json:"-"` // en un material a mano: su tipo en el .j3md (Float, Color, Texture2D…)
+	J3md   string `json:"-"`               // en un material a mano: su tipo en el .j3md (Float, Color, Texture2D…)
+	Marcas string `json:"-"`               // en un .j3md: lo que va después del nombre («-LINEAR»)
+	Nota   string `json:"about,omitempty"` // su explicación, con su rango si tiene («cuánto moja [0..1]»)
 }
 
 type TipoNodo struct {
@@ -248,6 +250,7 @@ type Generado struct {
 type PerillaGen struct {
 	Nombre, Tipo, Def, Nodo string
 	J3md                    string // de un material a mano: su tipo en el .j3md; su código ya la declara
+	Marcas, Nota            string // «-LINEAR»; su comentario en el .j3md (la explicación y el rango)
 }
 
 // rutasMaterial: dónde van los archivos del material «nombre» bajo una carpeta de recursos.
@@ -363,7 +366,7 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			if v, ok := n.Valores[p.Nombre]; ok {
 				def = v
 			}
-			gen.Perillas = append(gen.Perillas, PerillaGen{nom, p.Tipo, def, n.ID, p.J3md})
+			gen.Perillas = append(gen.Perillas, PerillaGen{Nombre: nom, Tipo: p.Tipo, Def: def, Nodo: n.ID, J3md: p.J3md, Marcas: p.Marcas, Nota: p.Nota})
 		}
 	}
 
@@ -549,7 +552,14 @@ func j3mdPerillas(j *strings.Builder, ps []PerillaGen) {
 		if d != "" {
 			d = " : " + d
 		}
-		fmt.Fprintf(j, "        %s %s%s\n", tipo, p.Nombre, d)
+		if p.Nota != "" {
+			fmt.Fprintf(j, "        // %s\n", p.Nota)
+		}
+		m := ""
+		if p.Marcas != "" {
+			m = " " + p.Marcas
+		}
+		fmt.Fprintf(j, "        %s %s%s%s\n", tipo, p.Nombre, m, d)
 	}
 }
 
@@ -588,7 +598,11 @@ func tecnicaDe(fm *fuenteMano, glow bool) tecnicaMano {
 }
 
 func j3mdTecnica(j *strings.Builder, nombre, vert, frag string, t tecnicaMano) {
-	fmt.Fprintf(j, "    Technique%s {\n        VertexShader %s : %s\n        FragmentShader %s : %s\n", nombre, t.LangV, vert, t.LangF, frag)
+	fmt.Fprintf(j, "    Technique%s {\n", nombre)
+	for _, l := range t.Sueltas {
+		j.WriteString("        " + l + "\n")
+	}
+	fmt.Fprintf(j, "        VertexShader %s : %s\n        FragmentShader %s : %s\n", t.LangV, vert, t.LangF, frag)
 	j.WriteString("        WorldParameters {\n")
 	for _, w := range t.World {
 		j.WriteString("            " + w + "\n")

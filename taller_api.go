@@ -707,10 +707,10 @@ func (t *Taller) lineasDesde(desde int) []string {
 // vencerEsperas: si el motor se fue o no contesta, a quien espera se le dice.
 func (a *App) vencerEsperas(t *Taller, motivo string) {
 	for id, p := range t.pend {
-		if motivo != "" || time.Since(p.cuando) > 90*time.Second {
+		if motivo != "" || time.Since(p.cuando) > 45*time.Second {
 			m := motivo
 			if m == "" {
-				m = "the lab's engine did not answer in 90 s"
+				m = "the lab's engine did not answer in 45 s"
 			}
 			p.fin <- "error: " + m + "\n" + strings.Join(t.lineasDesde(p.desde), "\n")
 			delete(t.pend, id)

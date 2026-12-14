@@ -29,6 +29,7 @@ type tecnicaMano struct {
 	LangV, LangF    string // «GLSL150 GLSL100»
 	World           []string
 	Defines, Estado []string // las líneas de Defines y de RenderState, tal cual
+	Sueltas         []string // las de la técnica que no son un shader: LightMode SinglePassAndImageBased, LightSpace…
 	FragSrc         string
 }
 
@@ -53,7 +54,7 @@ func leerAsset(dirs []string, ruta string) (string, error) {
 	return "", fmt.Errorf("%s is not in the project's resources", ruta)
 }
 
-var reJ3mdLinea = regexp.MustCompile(`^(\w+)\s+(\w+)\s*(?::\s*(.*))?$`)
+var reJ3mdLinea = regexp.MustCompile(`^(\w+)\s+(\w+)((?:\s+-\w+)*)\s*(?::\s*(.*))?$`)
 
 // leerMano: el .j3md a mano y sus shaders, como un tipo de nodo.
 func leerMano(dirs []string, j3md string) (*TipoNodo, error) {
@@ -65,12 +66,16 @@ func leerMano(dirs []string, j3md string) (*TipoNodo, error) {
 	tp := &TipoNodo{ID: prefijoMano + j3md, Grupo: "Code", Origen: "the project", Mano: fm}
 	var pila []string
 	var tec *tecnicaMano
+	nota := "" // el comentario de la línea de arriba: la explicación de la perilla que sigue
 	for _, l := range strings.Split(txt, "\n") {
+		alLado := ""
 		if i := strings.Index(l, "//"); i >= 0 {
+			alLado = strings.TrimSpace(l[i+2:])
 			l = l[:i]
 		}
 		l = strings.TrimSpace(l)
 		if l == "" {
+			nota = alLado // un comentario solo (o una línea vacía, que lo borra)
 			continue
 		}
 		if strings.HasSuffix(l, "{") {
@@ -109,7 +114,14 @@ func leerMano(dirs []string, j3md string) (*TipoNodo, error) {
 			if tipo == "" {
 				tipo = m[1]
 			}
-			tp.Params = append(tp.Params, Puerto{Nombre: m[2], Tipo: tipo, Def: strings.TrimSpace(m[3]), J3md: m[1]})
+			n := alLado
+			if n == "" {
+				n = nota
+			}
+			tp.Params = append(tp.Params, Puerto{Nombre: m[2], Tipo: tipo, Def: strings.TrimSpace(m[4]), J3md: m[1], Marcas: strings.TrimSpace(m[3]), Nota: n})
+			nota = ""
+		case tec != nil && len(pila) == 2 && !strings.Contains(l, ":"):
+			tec.Sueltas = append(tec.Sueltas, l) // LightMode y compañía: sin esto, NB_LIGHTS no existe
 		case tec != nil && len(pila) == 2:
 			if c := strings.Index(l, ":"); c > 0 {
 				f := strings.Fields(l[:c])
@@ -280,6 +292,7 @@ func (a *App) grafoDeMano(j3md, nombre string) error {
 		Nodos:  []NodoGrafo{{ID: "n1", Tipo: "output", X: 560, Y: 120}, {ID: "n2", Tipo: tp.ID, X: 40, Y: 40}},
 		Cables: []Cable{{De: "n2.rgb", A: "n1.color"}, {De: "n2.alpha", A: "n1.alpha"}, {De: "n2.glow", A: "n1.glow"}},
 	}
+	a.recordarPantalla(nombre)
 	if err := a.abrirGrafo(nombre, true); err != nil {
 		return err
 	}

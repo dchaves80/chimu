@@ -124,6 +124,7 @@ type Taller struct {
 	trabajo string
 	lz      estadoLienzo // el lienzo de nodos (taller_lienzo.go)
 	pend    map[int64]*pendienteTaller
+	volver  *volverGrafo   // un grafo recién abierto que todavía no compiló: si falla, la pantalla vuelve a esto
 	cam     map[string]any // la cámara, como la contó el motor
 	radio   float64        // el radio del modelo que se ve (metros)
 	// req003 (taller_sesion.go)
@@ -329,10 +330,14 @@ func (a *App) arrancarTaller(mostrar bool, actor string) {
 			if json.Unmarshal(sc.Bytes(), &ev) != nil {
 				continue
 			}
-			select {
-			case t.eventos <- ev:
-			default: // si la solapa no da abasto se pierde una estadística, no se traba el motor
+			if ev["ev"] == "stats" {
+				select {
+				case t.eventos <- ev:
+				default: // si la solapa no da abasto se pierde una estadística, no se traba el motor
+				}
+				continue
 			}
+			t.eventos <- ev // lo demás (un error, una marca) no se pierde nunca, aunque el registro del motor venga a montones
 		}
 		cmd.Wait()
 		t.eventos <- map[string]any{"ev": "salio"}
@@ -546,6 +551,9 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.guardado, t.j3m = nil, ""
 		}
 		t.material = s("def")
+		if t.volver != nil && t.volver.def == t.material {
+			t.volver = nil // el grafo nuevo compiló: se queda
+		}
 		usa, _ := ev["luces"].(bool)
 		t.sinLuces = !usa
 		if m := s("modo_luz"); m != "" {
@@ -595,6 +603,9 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.codigo = s("texto")
 		}
 		t.anotar("ERROR " + t.msg)
+		if v := t.volver; v != nil && s("material") == v.def {
+			a.volverDeGrafo()
+		}
 		if b, _ := ev["fatal"].(bool); b {
 			t.estado = "error"
 		}

@@ -141,6 +141,42 @@ func (a *App) abrirGrafo(nombre string, nuevo bool) error {
 	return nil
 }
 
+// volverGrafo: lo que había en pantalla antes de pasar un material a mano a grafo (graph from). Si no compila, se
+// vuelve a eso (abrir un grafo propio que no compila, en cambio, lo deja abierto: es para arreglarlo): el material del motor ya es el anterior (el que no compila no se pone), y el lienzo vuelve a su grafo.
+type volverGrafo struct {
+	def    string      // el .j3md del grafo nuevo, para reconocer su error
+	gr     estadoGrafo // el grafo que estaba abierto (o ninguno)
+	lzModo string
+}
+
+func (a *App) recordarPantalla(nombre string) {
+	t := a.tal
+	j, _, _, _ := rutasMaterial(nombre)
+	t.volver = &volverGrafo{def: j, gr: t.gr, lzModo: t.lz.modo}
+}
+
+// volverDeGrafo: el grafo recién abierto no compila: vuelve lo de antes; el grafo queda a mano (graph new NOMBRE).
+func (a *App) volverDeGrafo() {
+	t := a.tal
+	v := t.volver
+	t.volver = nil
+	fallido := t.gr.g
+	t.gr, t.lz.modo = v.gr, v.lzModo
+	if fallido != nil {
+		t.gr.pendiente = fallido
+	}
+	que := nombreMaterial(t.material)
+	if t.material == "" {
+		que = "the previous material"
+	}
+	t.anotar(fmt.Sprintf("the converted graph does not compile: the screen is back to %s. The error is above: it is something Chimu does not convert yet (say so); «chimu taller graph new %s» opens the graph anyway, to look at it", que, fallido.Nombre))
+	if t.gr.g != nil {
+		a.pedirMinis()
+	} else {
+		a.apagarMinis()
+	}
+}
+
 // regenerar: el grafo → el shader temporal; el motor lo recarga solo. Con poner, además se lo elige como material.
 func (a *App) regenerar(poner bool) {
 	t := a.tal

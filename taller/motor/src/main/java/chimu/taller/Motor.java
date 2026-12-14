@@ -1626,7 +1626,7 @@ public final class Motor extends SimpleApplication {
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             String donde = e.getStackTrace().length > 0 ? " (" + e.getStackTrace()[0] + ")" : "";
             evento("error", "msg", cmd + ": " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName() + donde));
         }
