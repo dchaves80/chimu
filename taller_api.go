@@ -43,6 +43,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                     </project>
                                   The lab never compiles your project: it only reads the pom (jME version) and the assets.
   chimu taller materials          the module's materials (.j3md and saved .j3m) · material M.j3md|M.j3m: put it on
+                                  jME's own work too: material Common/MatDefs/Light/Lighting.j3md (or PBRLighting.j3md,
+                                  Common/MatDefs/Misc/Unshaded.j3md…), to compare against or to start from
   chimu taller material save Materials/Pared.j3m    save what is on as a .j3m (knobs and how each texture is
                                   read), relative to the module's resources; the state marks knobs changed since (*)
   chimu taller rescan             read the project again (new modules, materials, models, images); modules,
@@ -74,7 +76,12 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   looks at, in the model file's meters. A camera you set stops the rotation.
   chimu taller camera front|back|left|right|top [DIST]    quick views · camera save NAME · camera NAME
                                   In the view: drag turns, the wheel zooms, the middle button moves the point.
-  chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one)
+  chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one). Bindings live in
+                                  <project>/taller/ligas.json (it travels with the game; you can write it too):
+                                    {"ligas": [{"material": "MatDefs/Gema.j3md", "archivo": "arte/gemas.json",
+                                      "grupo": "gemas",  (the variants: ruby, gold…; "" if none)
+                                      "objeto": "",      (no group: the object with the keys; "" = the root)
+                                      "params": {"Color": "color", "Brillo": "brillo"}}]}   (knob → key)
   chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
   chimu taller photo FILE.png [--size WxH] [--time SECONDS]
                                   what the lab shows right now (the same frame the person sees); --size draws it at
@@ -89,7 +96,7 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
   chimu taller graph              the open graph: its nodes, values, wires (← from) and knobs
   chimu taller node add TYPE [--knob NAME] [--at X Y]     prints its id (n2, n3…)
   chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
-  chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME
+  chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME · node move ID X Y
   chimu taller node code ID [--file F | --reset]          see or replace a node's own GLSL code
                                   (in the tab, «SAVE AS NEW NODE» turns that code into a node of the project)
   Your own nodes: a node type is a text file; the project's go in <project>/taller/nodos/NAME.nodo (NAME is
@@ -110,6 +117,15 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
   as examples: «chimu taller node code ID» on any node of the graph shows its code.
   chimu taller graph code         the generated shader (the live one, outside the game)
   chimu taller graph save         write the graph and its material into the game
+  A graph is a file: <module resources>/MatDefs/NAME.graph.json (next to its .j3md). You can also write one and
+  «graph open NAME». «chimu taller graphs» also lists Chimu's examples (Holograma, GemaQueLate). The format:
+    {"name": "GemaQueLate",
+     "nodes": [{"id": "n1", "type": "output", "x": 740, "y": 230},
+               {"id": "n2", "type": "color", "x": 20, "y": 20, "knob": "Tinte", "values": {"value": "#d850f0"}},
+               {"id": "n3", "type": "code", "x": 260, "y": 40, "code": "result = a * t;"}],   (code: its own GLSL)
+     "wires": [{"from": "n2.rgb", "to": "n1.color"}]}
+    "type" is a node type (chimu taller nodes); "knob" names the material's knob for a node with params; "values"
+    are the inputs with no wire and the params; x, y are its place in the editor.
   Every change regenerates the shader and recompiles it at once; an error names its node.
 
   chimu taller variants K V1 V2 [V3…] [--dir DIR]   one photo per value of knob K (the knob goes back),

@@ -1476,6 +1476,8 @@ chimu preguntar "question" [--opciones "A|B|C"] [--que "context"] [files…]    
 chimu verificar "what to check" [--que "how to try it"] [files…]               (also: verify)
 chimu esperar <N>       wait again for def N (if your command was cut)
 chimu bandeja           what is waiting for the person (also: inbox)
+--rol ID                on elegir, preguntar or verificar: on behalf of that role (when it is not
+                        run from the role's own terminal)
 
 Everything the person has to pick, answer or verify goes through Chimu's
 inbox (◆ INBOX). The command waits until they answer and press GO: run it in
