@@ -4,3 +4,7 @@
 .claude/cuadrilla.orquestador.json
 .claude/cuadrilla.pids.json
 .claude/cuadrilla.sesiones.json
+
+# anexos de proyectos privados (Vein Diggers): quedan en la carpeta, no en el repo público
+requerimientos/req001-editor-de-shaders/anexos/vein-diggers_*
+requerimientos/req001-editor-de-shaders/anexos/ejemplo_perillas_gemas_brillo.json
