@@ -65,3 +65,27 @@ func TestImagenesDe(t *testing.T) {
 		t.Errorf("imágenes: %v", got)
 	}
 }
+
+func TestBloomDe(t *testing.T) {
+	d := t.TempDir()
+	escribir(t, filepath.Join(d, "pom.xml"), "jme3-core")
+	escribir(t, filepath.Join(d, "src/main/java/a/Juego.java"), `class Juego {
+    static final float BLOOM = 2.2f;
+    void f() {
+        BloomFilter bloom = new BloomFilter(BloomFilter.GlowMode.Objects);
+        bloom.setBloomIntensity(BLOOM);
+    }
+}`)
+	b := bloomDe(ModuloJME{Dir: d, Build: "Maven"})
+	if !b.Usa || b.Fuerza != "2.2" || b.Modo != "Objects" || b.Donde != "Juego.java:4" {
+		t.Errorf("bloom: %+v", b)
+	}
+	escribir(t, filepath.Join(d, "src/main/java/a/Juego.java"), `class Juego { void f() { var b = new BloomFilter(GlowMode.Scene); b.setBloomIntensity(1.5f); } }`)
+	if b := bloomDe(ModuloJME{Dir: d, Build: "Maven"}); b.Fuerza != "1.5" || b.Modo != "Scene" {
+		t.Errorf("bloom literal: %+v", b)
+	}
+	escribir(t, filepath.Join(d, "src/main/java/a/Juego.java"), `class Juego {}`)
+	if b := bloomDe(ModuloJME{Dir: d, Build: "Maven"}); b.Usa {
+		t.Errorf("sin bloom: %+v", b)
+	}
+}

@@ -101,6 +101,16 @@ public final class Motor extends SimpleApplication {
     private Material mat;
     private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
     private boolean girar = true, pausa;
+    // la luz de prueba y el bloom (etapa 1, paso 4)
+    static final List<String> LUCES = List.of("estudio", "oscuro", "lampara", "antorcha", "sol");
+    private String luz = "estudio";
+    private final List<com.jme3.light.Light> luces = new ArrayList<>();
+    private com.jme3.light.SpotLight lampara;
+    private com.jme3.light.PointLight antorcha;
+    private BloomFilter bloom;
+    private boolean bloomSi = true;
+    private float bloomFuerza = 2.0f;
+    private BloomFilter.GlowMode glowModo = BloomFilter.GlowMode.Objects;
     private int cuadrosSeg;
     private double leerMsSeg;
     private float reloj;
@@ -115,6 +125,16 @@ public final class Motor extends SimpleApplication {
                 case "--alto" -> m.alto = Integer.parseInt(args[++i]);
                 case "--recursos" -> m.recursos.add(Path.of(args[++i]));
                 case "--raiz" -> m.raiz = Path.of(args[++i]);
+                case "--luz" -> m.luz = args[++i];
+                case "--bloom" -> { // --bloom no | INTENSIDAD[:Objects|Scene]
+                    String b = args[++i];
+                    if (b.equals("no")) m.bloomSi = false;
+                    else {
+                        String[] bm = b.split(":", 2);
+                        m.bloomFuerza = Float.parseFloat(bm[0]);
+                        if (bm.length == 2) m.glowModo = BloomFilter.GlowMode.valueOf(bm[1]);
+                    }
+                }
                 case "--material" -> m.material = args[++i];
                 case "--modelo" -> m.modelo = args[++i];
                 case "--param" -> {
@@ -186,16 +206,13 @@ public final class Motor extends SimpleApplication {
         for (Path r : carpetas()) assetManager.registerLocator(r.toString(), FileLocator.class);
         assetManager.registerLocator("/", ClasspathLocator.class);
 
-        viewPort.setBackgroundColor(new ColorRGBA(0.012f, 0.012f, 0.02f, 1));
-        AmbientLight amb = new AmbientLight(new ColorRGBA(0.22f, 0.22f, 0.26f, 1));
-        DirectionalLight sol = new DirectionalLight(new Vector3f(-0.5f, -0.8f, -0.4f).normalizeLocal(), ColorRGBA.White.mult(1.1f));
-        rootNode.addLight(amb);
-        rootNode.addLight(sol);
+        ponerLuz(luz);
 
         escucharVolcados(); // antes del primer material: si no compila, hace falta su volcado
         armarSalida(ancho, alto);
         ponerModelo(modelo);
         ponerMaterial(material, params);
+        ponerBloom(null, null);
         lectorDeOrdenes();
         vigilar();
         evento("listo", "ancho", ancho, "alto", alto, "shm", shm.toString(),
@@ -218,12 +235,79 @@ public final class Motor extends SimpleApplication {
         cam.setFrustumPerspective(40f, (float) w / h, 0.05f, 200f);
         lectura = BufferUtils.createByteBuffer(w * h * 4);
         fpp = new FilterPostProcessor(assetManager);
-        BloomFilter bloom = new BloomFilter(BloomFilter.GlowMode.Objects);
-        bloom.setBloomIntensity(2.0f);
+        bloom = new BloomFilter(glowModo);
+        bloom.setBloomIntensity(bloomFuerza);
+        bloom.setEnabled(bloomSi);
         fpp.addFilter(bloom);
         viewPort.addProcessor(fpp);
         captura = new Captura();
         viewPort.addProcessor(captura); // después del bloom: lee lo que quedó en fb
+    }
+
+    /**
+     * La luz de prueba. Sirve a los materiales que usan las luces de jME (Lighting, PBR, los shaders con g_LightData);
+     * los que traen su luz en sus perillas (como los de Vein Diggers) no se enteran: ahí se mueven sus perillas.
+     *   estudio: ambiente y un sol blanco · oscuro: casi nada (para ver lo que brilla solo) · lampara: un foco desde
+     *   la cámara, como la del casco · antorcha: una luz cálida al costado, que titila · sol: sol fuerte con cielo.
+     */
+    private void ponerLuz(String nombre) {
+        if (!LUCES.contains(nombre)) throw new IllegalArgumentException("no conozco la luz «" + nombre + "»: " + String.join(", ", LUCES));
+        for (var l : luces) rootNode.removeLight(l);
+        luces.clear();
+        lampara = null;
+        antorcha = null;
+        ColorRGBA fondo = new ColorRGBA(0.012f, 0.012f, 0.02f, 1);
+        switch (nombre) {
+            case "estudio" -> {
+                luces.add(new AmbientLight(new ColorRGBA(0.22f, 0.22f, 0.26f, 1)));
+                luces.add(new DirectionalLight(new Vector3f(-0.5f, -0.8f, -0.4f).normalizeLocal(), ColorRGBA.White.mult(1.1f)));
+            }
+            case "oscuro" -> {
+                luces.add(new AmbientLight(new ColorRGBA(0.015f, 0.015f, 0.02f, 1)));
+                fondo = new ColorRGBA(0.003f, 0.003f, 0.005f, 1);
+            }
+            case "lampara" -> {
+                luces.add(new AmbientLight(new ColorRGBA(0.02f, 0.02f, 0.025f, 1)));
+                lampara = new com.jme3.light.SpotLight();
+                lampara.setColor(new ColorRGBA(1f, 0.95f, 0.85f, 1).mult(1.8f));
+                lampara.setSpotRange(30f);
+                lampara.setSpotInnerAngle(12 * FastMath.DEG_TO_RAD);
+                lampara.setSpotOuterAngle(24 * FastMath.DEG_TO_RAD);
+                luces.add(lampara);
+                fondo = new ColorRGBA(0.004f, 0.004f, 0.006f, 1);
+            }
+            case "antorcha" -> {
+                luces.add(new AmbientLight(new ColorRGBA(0.03f, 0.025f, 0.03f, 1)));
+                antorcha = new com.jme3.light.PointLight(new Vector3f(1.3f, 0.8f, 1.2f), new ColorRGBA(1f, 0.55f, 0.2f, 1).mult(2f), 6f);
+                luces.add(antorcha);
+                fondo = new ColorRGBA(0.006f, 0.004f, 0.004f, 1);
+            }
+            case "sol" -> {
+                luces.add(new AmbientLight(new ColorRGBA(0.32f, 0.38f, 0.5f, 1)));
+                luces.add(new DirectionalLight(new Vector3f(-0.4f, -0.75f, -0.3f).normalizeLocal(), new ColorRGBA(1f, 0.95f, 0.85f, 1).mult(1.4f)));
+                fondo = new ColorRGBA(0.52f, 0.68f, 0.88f, 1); // el cielo del POC 8
+            }
+        }
+        for (var l : luces) rootNode.addLight(l);
+        viewPort.setBackgroundColor(fondo);
+        luz = nombre;
+        evento("luz", "nombre", nombre);
+    }
+
+    /** Si el material usa las luces de jME (si no, la luz de prueba no le cambia nada: la trae en sus perillas). */
+    private static boolean usaLuces(Material m) {
+        var tds = m.getMaterialDef().getTechniqueDefs("Default");
+        if (tds == null) return false;
+        for (var td : tds) if (td.getLightMode() != com.jme3.material.TechniqueDef.LightMode.Disable) return true;
+        return false;
+    }
+
+    private void ponerBloom(Boolean si, Float fuerza) {
+        if (si != null) bloomSi = si;
+        if (fuerza != null) bloomFuerza = Math.max(0f, fuerza);
+        bloom.setEnabled(bloomSi);
+        bloom.setBloomIntensity(bloomFuerza);
+        evento("bloom", "si", bloomSi, "fuerza", bloomFuerza, "modo", glowModo.name());
     }
 
     private void ponerModelo(String nombre) {
@@ -311,7 +395,7 @@ public final class Motor extends SimpleApplication {
         }
         mat = nuevo;
         material = nuevo.getMaterialDef().getAssetName();
-        evento("material", "def", material);
+        evento("material", "def", material, "luces", usaLuces(nuevo));
         avisarPerillas();
         return true;
     }
@@ -638,6 +722,16 @@ public final class Motor extends SimpleApplication {
         float cp = FastMath.cos(pitch);
         cam.setLocation(new Vector3f(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
         cam.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
+        if (lampara != null) { // la lámpara va con la cámara, un poco arriba, como la del casco
+            lampara.setPosition(cam.getLocation().add(cam.getUp().mult(0.15f)));
+            lampara.setDirection(cam.getDirection());
+        }
+        if (antorcha != null) { // al costado y adelante de la cámara (si no, al girar queda atrás); titila
+            antorcha.setPosition(cam.getLocation().mult(0.55f).add(cam.getLeft().mult(1.3f)).add(cam.getUp().mult(0.5f)));
+            float tt = timer.getTimeInSeconds();
+            float f = 0.85f + 0.1f * FastMath.sin(tt * 9.1f) + 0.06f * FastMath.sin(tt * 23.7f + 1.3f) + 0.04f * (FastMath.nextRandomFloat() - 0.5f);
+            antorcha.setColor(new ColorRGBA(1f, 0.55f, 0.2f, 1).mult(2f * f));
+        }
         reloj += tpf;
         if (reloj >= 1f) {
             evento("stats", "fps", cuadrosSeg, "leer_ms", cuadrosSeg > 0 ? Math.round(leerMsSeg / cuadrosSeg * 100) / 100.0 : 0);
@@ -726,6 +820,8 @@ public final class Motor extends SimpleApplication {
                 }
                 case "param" -> cambiarParam(o.get("k").getAsString(), o.get("v").getAsString());
                 case "perillas" -> avisarPerillas();
+                case "luz" -> ponerLuz(o.get("nombre").getAsString());
+                case "bloom" -> ponerBloom(o.has("si") ? o.get("si").getAsBoolean() : null, o.has("fuerza") ? o.get("fuerza").getAsFloat() : null);
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }

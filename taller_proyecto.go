@@ -371,3 +371,77 @@ func (a *App) tallerModulo(m ModuloJME) {
 		a.tal.registro = append(reg, a.tal.registro...)
 	}
 }
+
+// ---------- el bloom del juego ----------
+
+type BloomJME struct {
+	Usa    bool   // el juego tiene un BloomFilter
+	Fuerza string // la intensidad, si se pudo leer
+	Modo   string // Objects · Scene
+	Donde  string // archivo:línea de donde salió
+}
+
+var (
+	reBloomFuerza = regexp.MustCompile(`setBloomIntensity\(\s*([^)]+?)\s*\)`)
+	reGlowModo    = regexp.MustCompile(`GlowMode\.(Objects|Scene|SceneAndObjects)`)
+	reNumero      = regexp.MustCompile(`^([0-9]*\.?[0-9]+)[fFdD]?$`)
+)
+
+// bloomDe: cómo usa el bloom el juego, leído de su código Java (si se puede):
+// así el taller arranca con la misma intensidad que el juego.
+func bloomDe(m ModuloJME) BloomJME {
+	var b BloomJME
+	if m.Build == "" {
+		return b
+	}
+	var fuentes []string
+	var nombres []string
+	filepath.WalkDir(m.Dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != m.Dir && (strings.HasPrefix(d.Name(), ".") || talSaltear[d.Name()]) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".kt") {
+			if bs, err := os.ReadFile(p); err == nil && len(bs) < 2<<20 {
+				fuentes = append(fuentes, string(bs))
+				nombres = append(nombres, p)
+			}
+		}
+		return nil
+	})
+	for i, f := range fuentes {
+		j := strings.Index(f, "new BloomFilter(")
+		if j < 0 {
+			continue
+		}
+		b.Usa, b.Modo = true, "Objects"
+		b.Donde = fmt.Sprintf("%s:%d", filepath.Base(nombres[i]), strings.Count(f[:j], "\n")+1)
+		cerca := f[j:min(len(f), j+800)]
+		if mm := reGlowModo.FindStringSubmatch(cerca); mm != nil {
+			b.Modo = mm[1]
+		}
+		if mm := reBloomFuerza.FindStringSubmatch(cerca); mm != nil {
+			v := mm[1]
+			if n := reNumero.FindStringSubmatch(v); n != nil {
+				b.Fuerza = n[1]
+			} else if reVariable2.MatchString(v) { // una constante: se la busca en el código del módulo
+				re := regexp.MustCompile(`\b` + regexp.QuoteMeta(v[strings.LastIndex(v, ".")+1:]) + `\s*=\s*([0-9]*\.?[0-9]+)[fFdD]?\s*;`)
+				for _, g := range fuentes {
+					if n := re.FindStringSubmatch(g); n != nil {
+						b.Fuerza = n[1]
+						break
+					}
+				}
+			}
+		}
+		break
+	}
+	return b
+}
+
+var reVariable2 = regexp.MustCompile(`^[A-Za-z_][\w.]*$`)

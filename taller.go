@@ -37,6 +37,10 @@ const (
 
 var talModelos = []string{"cubo", "esfera", "plano", "cilindro", "toro"}
 
+var talLuces = []string{"estudio", "oscuro", "lampara", "antorcha", "sol"}
+
+var talNombreLuz = map[string]string{"estudio": "STUDIO", "oscuro": "DARK", "lampara": "CAM LAMP", "antorcha": "TORCH", "sol": "SUN + SKY"}
+
 var talNombreModelo = map[string]string{"cubo": "CUBE", "esfera": "SPHERE", "plano": "PLANE", "cilindro": "CYLINDER", "toro": "TORUS"}
 
 // talMuestras: las perillas con las que se abre un material conocido (etapa 0:
@@ -70,6 +74,11 @@ type Taller struct {
 	codigo   string // la línea de código del último error de shader
 	modelo   string
 	girar    bool
+	luz      string
+	bloomSi  bool
+	bloomF   float64
+	bloomJ   BloomJME // cómo lo usa el juego
+	sinLuces bool     // el material no usa las luces de jME
 	pausado  bool
 	// la imagen
 	tex        rl.Texture2D
@@ -139,7 +148,7 @@ func (a *App) abrirTaller() {
 	if a.tal != nil {
 		a.cerrarTaller()
 	}
-	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, eventos: make(chan map[string]any, 256), desde: time.Now()}
+	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, luz: "estudio", eventos: make(chan map[string]any, 256), desde: time.Now()}
 	a.tal = t
 	t.raiz = a.proy
 	if p := os.Getenv("CHIMU_TALLER_PROYECTO"); p != "" { // para probar con otro proyecto sin abrir su equipo
@@ -177,7 +186,17 @@ func (a *App) abrirTaller() {
 	talLanzados++
 	t.shm = fmt.Sprintf("/dev/shm/chimu-taller-%d-%d", os.Getpid(), talLanzados)
 	t.pedW, t.pedH = 960, 600
-	args := []string{"--shm", t.shm, "--ancho", fmt.Sprint(t.pedW), "--alto", fmt.Sprint(t.pedH), "--modelo", t.modelo}
+	args := []string{"--shm", t.shm, "--ancho", fmt.Sprint(t.pedW), "--alto", fmt.Sprint(t.pedH), "--modelo", t.modelo, "--luz", t.luz}
+	// el bloom, como el juego: con su intensidad y su modo; si el juego no lo usa, apagado
+	t.bloomJ = bloomDe(t.mod)
+	switch {
+	case t.bloomJ.Usa && t.bloomJ.Fuerza != "":
+		args = append(args, "--bloom", t.bloomJ.Fuerza+":"+t.bloomJ.Modo)
+	case t.bloomJ.Usa:
+		args = append(args, "--bloom", "2:"+t.bloomJ.Modo)
+	case t.mod.Build != "":
+		args = append(args, "--bloom", "no")
+	}
 	for _, r := range t.mod.Recursos {
 		args = append(args, "--recursos", r)
 	}
@@ -218,6 +237,14 @@ func (a *App) abrirTaller() {
 			v = "not found in the build, using " + talJMEPorDefecto
 		}
 		t.anotar(fmt.Sprintf("project: %s (%s) · jME %s · %s", t.mod.Nombre, t.mod.Build, v, cuantos(len(t.mod.Mats), "material", "materials")))
+		switch {
+		case t.bloomJ.Usa && t.bloomJ.Fuerza != "":
+			t.anotar(fmt.Sprintf("bloom as in the game: %s, %s (%s)", t.bloomJ.Fuerza, t.bloomJ.Modo, t.bloomJ.Donde))
+		case t.bloomJ.Usa:
+			t.anotar("the game uses bloom (" + t.bloomJ.Donde + ") but its strength could not be read: 2")
+		default:
+			t.anotar("the game has no bloom: off")
+		}
 	}
 	go func() {
 		sc := bufio.NewScanner(out)
@@ -359,8 +386,15 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.fpsMotor, t.leerMs = int(f("fps")), f("leer_ms")
 	case "modelo":
 		t.modelo = s("nombre")
+	case "luz":
+		t.luz = s("nombre")
+	case "bloom":
+		t.bloomSi, _ = ev["si"].(bool)
+		t.bloomF = f("fuerza")
 	case "material":
 		t.material = s("def")
+		usa, _ := ev["luces"].(bool)
+		t.sinLuces = !usa
 		if t.material == t.pedido { // si es el de luces porque el pedido no compiló, el error sigue a la vista
 			t.msg, t.codigo = "", ""
 		}
@@ -531,6 +565,17 @@ func (a *App) entradaTaller() {
 	if rl.IsKeyPressed(rl.KeyR) {
 		a.tallerGirar(!t.girar)
 	}
+	if rl.IsKeyPressed(rl.KeyL) { // la luz siguiente
+		for i, l := range talLuces {
+			if l == t.luz {
+				a.tallerLuz(talLuces[(i+1)%len(talLuces)])
+				break
+			}
+		}
+	}
+	if rl.IsKeyPressed(rl.KeyB) {
+		a.tallerBloom(!t.bloomSi)
+	}
 	for i, m := range talModelos {
 		if rl.IsKeyPressed(rl.KeyOne + int32(i)) {
 			a.tallerModelo(m)
@@ -562,6 +607,30 @@ func (a *App) tallerMaterial(m string) {
 	t.pedido = m
 	t.enviar(o)
 	t.anotar("you: material → " + nombreMaterial(m))
+}
+
+func (a *App) tallerLuz(l string) {
+	t := a.tal
+	if t == nil || l == t.luz {
+		return
+	}
+	t.luz = l
+	t.enviar(map[string]any{"cmd": "luz", "nombre": l})
+	t.anotar("you: light → " + talNombreLuz[l])
+}
+
+func (a *App) tallerBloom(si bool) {
+	t := a.tal
+	if t == nil {
+		return
+	}
+	t.bloomSi = si
+	t.enviar(map[string]any{"cmd": "bloom", "si": si})
+	if si {
+		t.anotar("you: bloom on")
+	} else {
+		t.anotar("you: bloom off")
+	}
 }
 
 func (a *App) tallerGirar(si bool) {
@@ -640,6 +709,7 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 		vw = W - vx - m
 	}
 	vin := panel(a.fUI, vx, cuerpoY, vw, vistaH, "VIEW // "+a.tituloVista(), acento, a.t)
+	vin = a.barraVista(vin)
 	a.vistaTaller(vin)
 
 	// ---- derecha: los agentes (etapa 2)
@@ -787,4 +857,47 @@ func cuantos(n int, uno, varios string) string {
 		return "1 " + uno
 	}
 	return fmt.Sprintf("%d %s", n, varios)
+}
+
+// barraVista: arriba de la imagen, la luz de prueba y el bloom. Devuelve lo que queda para la imagen.
+func (a *App) barraVista(r rl.Rectangle) rl.Rectangle {
+	t := a.tal
+	if t == nil {
+		return r
+	}
+	ambar := rl.Color{0xff, 0xb3, 0x47, 255}
+	x := r.X
+	a.fUIc.Texto("L LIGHT", x, r.Y+4, tenue)
+	x += a.fUIc.Medir("L LIGHT") + 12
+	for _, l := range talLuces {
+		w := a.fUIc.Medir(talNombreLuz[l]) + 24
+		if a.chipTaller(x, r.Y, w, talNombreLuz[l], t.luz == l, ambar) {
+			a.tallerLuz(l)
+		}
+		x += w + 6
+	}
+	x += 18
+	b := "B BLOOM OFF"
+	if t.bloomSi {
+		b = fmt.Sprintf("B BLOOM %.3g", t.bloomF)
+	}
+	w := a.fUIc.Medir(b) + 24
+	if a.chipTaller(x, r.Y, w, b, t.bloomSi, ambar) {
+		a.tallerBloom(!t.bloomSi)
+	}
+	x += w + 10
+	nota := "game has no bloom"
+	if t.bloomJ.Usa {
+		nota = "as in game · " + t.bloomJ.Donde
+	}
+	if t.mod.Build == "" {
+		nota = ""
+	}
+	if t.sinLuces && t.material != "" {
+		nota = "no jME lights: lit by its knobs"
+	}
+	if x+a.fUIc.Medir(nota) < r.X+r.Width {
+		a.fUIc.Texto(nota, x, r.Y+4, tenue)
+	}
+	return rl.Rectangle{X: r.X, Y: r.Y + 38, Width: r.Width, Height: r.Height - 38}
 }
