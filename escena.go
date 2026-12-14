@@ -134,7 +134,7 @@ type Escena struct {
 }
 
 func NuevaEscena(ms []*Miembro) *Escena {
-	e := &Escena{dist: 11, alto: 5.2, angulo: 0.6}
+	e := &Escena{dist: 14.5, alto: 6.8, angulo: 0.6} // el mismo encuadre de antes, para el círculo más grande
 	e.bloom = NuevoBloom()
 	e.nucleo = rl.LoadShaderFromMemory(vsNucleo, fsNucleo)
 	e.locT = rl.GetShaderLocation(e.nucleo, "tiempo")
@@ -166,6 +166,9 @@ func nuevaEntidad(m *Miembro, forma int) *Entidad {
 	return en
 }
 
+// radioRoles: el círculo de los roles alrededor del orquestador (David: más separados entre sí).
+const radioRoles = 6.2
+
 // acomodar: el orquestador al centro y los roles en círculo.
 func (e *Escena) acomodar() {
 	if len(e.mesa) > 0 { // reunión: los que participan, en ronda alrededor de la mesa; el resto, afuera
@@ -194,7 +197,7 @@ func (e *Escena) acomodar() {
 		}
 		for i, en := range fuera {
 			a := float64(i)/float64(max(1, len(fuera)))*2*math.Pi + math.Pi/2 + 0.4
-			en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 6.6, Y: 1.1, Z: float32(math.Sin(a)) * 6.6}
+			en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * (radioRoles + 2), Y: 1.1, Z: float32(math.Sin(a)) * (radioRoles + 2)}
 		}
 		return
 	}
@@ -205,7 +208,7 @@ func (e *Escena) acomodar() {
 			continue
 		}
 		a := float64(i-1)/float64(n)*2*math.Pi + math.Pi/2
-		en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * 4.6, Y: 1.5, Z: float32(math.Sin(a)) * 4.6}
+		en.PosObj = rl.Vector3{X: float32(math.Cos(a)) * radioRoles, Y: 1.5, Z: float32(math.Sin(a)) * radioRoles}
 	}
 }
 
@@ -435,10 +438,10 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 	rl.BeginMode3D(e.cam)
 
 	// grilla del piso, que se apaga lejos del centro
-	for i := -14; i <= 14; i++ {
-		for j := -14; j < 14; j++ {
+	for i := -17; i <= 17; i++ {
+		for j := -17; j < 17; j++ {
 			d := float32(math.Hypot(float64(i), float64(j)+0.5))
-			a := 1 - d/14
+			a := 1 - d/17
 			if a <= 0 {
 				continue
 			}
@@ -448,8 +451,8 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 		}
 	}
 	// anillo exterior y conexiones al centro
-	anillo(rl.Vector3{}, 4.6, rl.MatrixIdentity(), 128, rl.Color{0, 240, 255, 40}, 0, 0)
-	anillo(rl.Vector3{}, 6.2, rl.MatrixRotateY(t*0.05), 96, rl.Color{255, 0, 64, 50}, 6, 0.6)
+	anillo(rl.Vector3{}, radioRoles, rl.MatrixIdentity(), 128, rl.Color{0, 240, 255, 40}, 0, 0)
+	anillo(rl.Vector3{}, radioRoles+1.6, rl.MatrixRotateY(t*0.05), 96, rl.Color{255, 0, 64, 50}, 6, 0.6)
 	if e.mesaOn > 0 {
 		e.dibujarMesa(t)
 	}

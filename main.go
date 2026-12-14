@@ -768,7 +768,7 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 	// escena: arrastrar gira, rueda acerca, clic elige
 	if rl.CheckCollisionPointRec(mp, a.areaEsc) {
 		if rueda != 0 {
-			a.esc.dist = float32(math.Max(6, math.Min(20, float64(a.esc.dist-rueda*0.8))))
+			a.esc.dist = float32(math.Max(7, math.Min(24, float64(a.esc.dist-rueda*0.8))))
 		}
 		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
 			a.escDrag = &rl.Vector2{X: mp.X, Y: mp.Y}
