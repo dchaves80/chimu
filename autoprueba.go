@@ -197,6 +197,24 @@ func (a *App) diag(args []string) string {
 				}
 			}
 			a.tallerParam(args[2], v, true)
+		case "lienzo": // diag taller lienzo graph|code|view|paleta|codigo N|sel N: el lienzo de nodos
+			lz := &a.tal.lz
+			switch args[2] {
+			case "paleta":
+				a.abrirPaleta(700, 200, rl.Vector2{X: 300, Y: 300})
+			case "codigo":
+				if len(args) > 3 {
+					a.abrirEditorCodigo(args[3])
+				}
+			case "sel":
+				if len(args) > 3 {
+					lz.sel = args[3]
+				}
+			case "cerrar":
+				lz.pal, lz.cod = false, nil
+			default:
+				lz.modo = args[2]
+			}
 		case "selector": // diag taller selector K: abre el selector de color o textura de K
 			if p := a.tal.perilla(args[2]); p != nil {
 				a.tal.per.popK, a.tal.per.popX, a.tal.per.popY = p.K, 440, 300

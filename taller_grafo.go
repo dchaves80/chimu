@@ -86,6 +86,15 @@ func (a *App) abrirGrafo(nombre string, nuevo bool) error {
 		}
 	}
 	t.gr = estadoGrafo{g: g, tipos: t.gr.tipos, sucio: nuevo}
+	t.lz.modo, t.lz.sel, t.lz.ox, t.lz.oy = "graph", "", 0, 0
+	for i, n := range g.Nodos { // el lienzo empieza donde están los nodos
+		if i == 0 || n.X-30 < t.lz.ox {
+			t.lz.ox = n.X - 30
+		}
+		if i == 0 || n.Y-30 < t.lz.oy {
+			t.lz.oy = n.Y - 30
+		}
+	}
 	t.gr.tipos = nil // se vuelven a leer: puede haber nodos nuevos en el proyecto
 	if nuevo {
 		t.anotar(t.yo() + ": new graph " + nombre)

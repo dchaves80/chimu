@@ -119,6 +119,7 @@ type Taller struct {
 	// el grafo de nodos abierto (taller_grafo.go) y la carpeta del shader temporal
 	gr      estadoGrafo
 	trabajo string
+	lz      estadoLienzo // el lienzo de nodos (taller_lienzo.go)
 	pend    map[int64]*pendienteTaller
 	cam     map[string]any // la cámara, como la contó el motor
 }
@@ -616,6 +617,9 @@ func (a *App) entradaTaller() {
 	if !alt && a.teclearListaModelos() {
 		return
 	}
+	if !alt && a.teclearLienzo() { // un valor, un código, un nombre, la paleta
+		return
+	}
 	if !alt && a.teclearPerilla() { // escribiendo un valor, o con un selector abierto
 		return
 	}
@@ -732,6 +736,7 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	acento := rl.Color{0xb0, 0x6c, 0xff, 255}
 
 	a.antesDelPanel()
+	a.antesDelLienzo()
 	a.antesDeAgentes()
 	a.antesDeModulos()
 	a.antesDeListaModelos()
@@ -741,6 +746,7 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	defer a.dibujarModulos()
 	defer a.dibujarListaModelos()
 	defer a.dibujarSelector() // encima de todo
+	defer a.dibujarPaleta()
 
 	// ---- izquierda: material, modelo y perillas
 	in := panel(a.fUI, m, cuerpoY, izqW, cuerpoH, "MATERIAL", acento, a.t)
@@ -791,8 +797,17 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 		vw = W - vx - m
 	}
 	vin := panel(a.fUI, vx, cuerpoY, vw, vistaH, "VIEW // "+a.tituloVista(), acento, a.t)
-	vin = a.barraVista(vin)
-	a.vistaTaller(vin)
+	vin = a.pestañasVista(vin)
+	switch {
+	case t != nil && t.lz.modo == "graph":
+		a.lienzo(vin)
+		defer a.dibujarEditorCodigo(vin)
+	case t != nil && t.lz.modo == "code":
+		a.vistaCodigo(vin)
+	default:
+		vin = a.barraVista(vin)
+		a.vistaTaller(vin)
+	}
 
 	// ---- derecha: los agentes (etapa 2)
 	if derW > 0 {
@@ -863,7 +878,7 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 	defer func() { // las medidas del motor, chicas, abajo a la izquierda de la vista
 		if t.estado == "listo" && t.texW > 0 {
 			s := fmt.Sprintf("%s · engine %d fps · on screen %d fps · readback %.1f ms · %d×%d", strings.ToUpper(t.renderer), t.fpsMotor, t.fpsVista, t.leerMs, t.texW, t.texH)
-			a.fUIc.Texto(s, r.X+10, r.Y+r.Height-26, rl.Color{0x7a, 0x70, 0x8c, 170})
+			a.fUIc.Texto(recortar(a.fUIc, s, r.Width-20), r.X+10, r.Y+r.Height-26, rl.Color{0x7a, 0x70, 0x8c, 170})
 		}
 	}()
 	if t.texW > 0 {
