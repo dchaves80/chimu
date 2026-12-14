@@ -117,7 +117,7 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 
 **Ejemplo: el holograma de billete** (2026-12-14, armado por comando en una copia de Vein Diggers, `HologramaNodos`): Facing + UV + Noise → una Formula da el tono → Rainbow; Stripes → otra Formula dice cuánto arcoíris deja ver cada rayita → Mix entre el metal (perilla Plata) y el arcoíris; un nodo GLSL code dibuja el sello (anillos y estrella) en una capa «más adentro» que se corre con la mirada (por eso parece 3D) → Add → color; el sello × Brillo → glow. Al girar, las franjas de color se corren y el sello cambia de color y de lugar.
 - ~~Un grupo de nodos se guarda como un nodo nuevo.~~ No hace falta (David, 2026-12-14).
-- Los shaders escritos a mano se abren como un solo nodo de código, y se pueden ir pasando a nodos (c1).
+- ~~Los shaders escritos a mano se abren como un solo nodo de código (c1).~~ Queda afuera (David, 2026-12-14): los hechos a mano se siguen tocando por sus perillas y su archivo, como en la etapa 1.
 
 **Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
 
