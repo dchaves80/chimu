@@ -262,7 +262,8 @@ F. NODOS PROPIOS (pedido de David al contestar d). Además de los nodos que
      Los nodos que trae el editor están hechos igual: no hay nodos «de
      fábrica» especiales.
    - Un grupo de nodos ya unidos se puede guardar como un nodo nuevo (como
-     los «Sub Graph» de Unity).
+     los «Sub Graph» de Unity). → David, 2026-12-14: no hace falta; queda
+     afuera.
    - Se crean desde el taller o por la API. Al guardar el archivo, el nodo
      aparece en la paleta de todos los que están en el taller, en vivo.
    - Dónde viven: los del editor, en Chimu; los de un proyecto, en una
