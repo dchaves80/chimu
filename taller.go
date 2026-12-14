@@ -61,12 +61,13 @@ type Taller struct {
 	eventos  chan map[string]any
 	estado   string // arrancando · listo · error · terminado
 	msg      string
-	mods     []ModuloJME // los módulos jME del proyecto
-	mod      ModuloJME   // el que está abierto
-	raiz     string      // la carpeta del proyecto (el motor también carga desde ahí)
-	jme      string      // la versión de jME con la que corre el motor
-	mats     []string    // .j3md del módulo, más Lighting de jME
-	modPop   bool        // la lista de módulos, abierta
+	mods     []ModuloJME  // los módulos jME del proyecto
+	mod      ModuloJME    // el que está abierto
+	raiz     string       // la carpeta del proyecto (el motor también carga desde ahí)
+	jme      string       // la versión de jME con la que corre el motor
+	mats     []string     // .j3md del módulo, más Lighting de jME
+	modPop   bool         // la lista de módulos, abierta
+	lm       listaModelos // la lista de modelos del proyecto
 	modX     float32
 	modY     float32
 	material string
@@ -225,7 +226,7 @@ func (a *App) abrirTaller() {
 		return
 	}
 	t.cmd, t.in = cmd, in
-	t.anotar("you opened the lab · " + nombreMaterial(t.material) + " on " + talNombreModelo[t.modelo])
+	t.anotar("you opened the lab · " + nombreMaterial(t.material) + " on " + nombreModelo(t.modelo))
 	switch {
 	case t.mod.Dir == "":
 		t.anotar("no jME module found in this project: jME's own Lighting material")
@@ -412,6 +413,10 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.msg = ""
 		}
 	case "error":
+		if s("modelo") != "" { // un modelo que no carga: queda el anterior, sin cartel
+			t.anotar("ERROR " + s("msg"))
+			return
+		}
 		t.msg, t.codigo = s("msg"), ""
 		if arch := s("archivo"); arch != "" && f("linea") > 0 { // un shader que no compila: el archivo y la línea
 			t.msg = fmt.Sprintf("%s:%d  %s", arch, int(f("linea")), s("detalle"))
@@ -545,6 +550,9 @@ func (a *App) entradaTaller() {
 		a.alternarTaller()
 		return
 	}
+	if !alt && a.teclearListaModelos() {
+		return
+	}
 	if !alt && a.teclearPerilla() { // escribiendo un valor, o con un selector abierto
 		return
 	}
@@ -589,7 +597,7 @@ func (a *App) tallerModelo(m string) {
 		return
 	}
 	t.enviar(map[string]any{"cmd": "modelo", "nombre": m})
-	t.anotar("you: model → " + talNombreModelo[m])
+	t.anotar("you: model → " + nombreModelo(m))
 }
 
 func (a *App) tallerMaterial(m string) {
@@ -659,7 +667,9 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 
 	a.antesDelPanel()
 	a.antesDeModulos()
+	a.antesDeListaModelos()
 	defer a.dibujarModulos()
+	defer a.dibujarListaModelos()
 	defer a.dibujarSelector() // encima de todo
 
 	// ---- izquierda: material, modelo y perillas
@@ -692,7 +702,8 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 		if a.chipTaller(in.X+2*(cw+8), y+30, cw, "R ROTATE", t.girar, cianNeon) {
 			a.tallerGirar(!t.girar)
 		}
-		y += 70
+		a.chipModeloProyecto(in.X, y+60, in.Width)
+		y += 100
 		rl.DrawRectangle(int32(in.X), int32(y), int32(in.Width), 1, rl.Color{0xb0, 0x6c, 0xff, 70})
 		y += 10
 		a.fUIc.Texto("KNOBS", in.X, y, tenue)
@@ -744,7 +755,7 @@ func (a *App) tituloVista() string {
 	if t == nil {
 		return ""
 	}
-	return nombreMaterial(t.material) + " ON " + talNombreModelo[t.modelo]
+	return nombreMaterial(t.material) + " ON " + nombreModelo(t.modelo)
 }
 
 func (a *App) chipTaller(x, y, w float32, s string, activo bool, col rl.Color) bool {
@@ -900,4 +911,12 @@ func (a *App) barraVista(r rl.Rectangle) rl.Rectangle {
 		a.fUIc.Texto(nota, x, r.Y+4, tenue)
 	}
 	return rl.Rectangle{X: r.X, Y: r.Y + 38, Width: r.Width, Height: r.Height - 38}
+}
+
+// nombreModelo: CUBE, SPHERE… o el nombre del archivo de un modelo del proyecto.
+func nombreModelo(m string) string {
+	if n, ok := talNombreModelo[m]; ok {
+		return n
+	}
+	return mayus(strings.TrimSuffix(filepath.Base(m), filepath.Ext(m)))
 }

@@ -209,6 +209,9 @@ func (a *App) diag(args []string) string {
 				a.tal.per.antes[p.K] = p.V
 				a.tal.per.popFiltro = strings.Join(args[3:], " ") // diag taller selector K [filtro]
 			}
+		case "modelos": // diag taller modelos [filtro]: abre la lista de modelos del proyecto
+			a.abrirListaModelos(440, 280)
+			a.tal.lm.filtro = strings.Join(args[2:], " ")
 		case "luz": // diag taller luz estudio|oscuro|lampara|antorcha|sol
 			a.tallerLuz(args[2])
 		case "bloom": // diag taller bloom si|no
@@ -226,7 +229,7 @@ func (a *App) diag(args []string) string {
 			}
 			return "error: no module " + args[2]
 		default:
-			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K [filtro] | modulo NOMBRE|lista | luz L | bloom si|no"
+			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K [filtro] | modulo NOMBRE|lista | luz L | bloom si|no | modelos [filtro]"
 		}
 		return "ok"
 	case "scroll":

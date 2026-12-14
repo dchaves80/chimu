@@ -215,10 +215,17 @@ func versionGradle(proy, dir, build string) string {
 
 var talExtImagen = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".tga": true, ".dds": true, ".ktx": true, ".hdr": true, ".bmp": true}
 
+var talExtModelo = map[string]bool{".glb": true, ".gltf": true, ".j3o": true, ".obj": true}
+
 // imagenesDe: primero las de las carpetas de assets (con su ruta de asset);
 // después las del resto del proyecto, con su ruta desde la raíz, que el motor
 // también registra (hay juegos, como Vein Diggers, que cargan desde la raíz).
-func imagenesDe(m ModuloJME, proy string) []string {
+func imagenesDe(m ModuloJME, proy string) []string { return assetsDe(m, proy, talExtImagen) }
+
+// modelosDe: los modelos del proyecto (.glb, .gltf, .j3o, .obj), en el mismo orden.
+func modelosDe(m ModuloJME, proy string) []string { return assetsDe(m, proy, talExtModelo) }
+
+func assetsDe(m ModuloJME, proy string, ext map[string]bool) []string {
 	var propias, resto []string
 	visto := map[string]bool{}
 	for _, r := range m.Recursos {
@@ -229,7 +236,7 @@ func imagenesDe(m ModuloJME, proy string) []string {
 			if d.IsDir() && p != r && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
-			if !d.IsDir() && talExtImagen[strings.ToLower(filepath.Ext(p))] {
+			if !d.IsDir() && ext[strings.ToLower(filepath.Ext(p))] {
 				if k := filepath.ToSlash(rel(r, p)); !visto[k] {
 					visto[k] = true
 					propias = append(propias, k)
@@ -248,7 +255,7 @@ func imagenesDe(m ModuloJME, proy string) []string {
 			return false
 		}
 		for _, k := range archivosDe(proy) {
-			if talExtImagen[strings.ToLower(filepath.Ext(k))] && !dentro(k) {
+			if ext[strings.ToLower(filepath.Ext(k))] && !dentro(k) {
 				resto = append(resto, k)
 			}
 		}

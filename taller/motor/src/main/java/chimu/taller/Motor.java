@@ -23,6 +23,7 @@ import com.jme3.renderer.RenderManager;
 import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Geometry;
+import com.jme3.scene.Node;
 import com.jme3.scene.Mesh;
 import com.jme3.scene.shape.Box;
 import com.jme3.scene.shape.Cylinder;
@@ -97,7 +98,10 @@ public final class Motor extends SimpleApplication {
     private ByteBuffer lectura;
     private FilterPostProcessor fpp;
     private Captura captura;
-    private Geometry geo;
+    /** Lo que se ve: una primitiva o un modelo del proyecto (un Node, con todas sus geometrías). */
+    private com.jme3.scene.Spatial geo;
+    /** El radio de lo que se ve: la cámara se acerca y se aleja en proporción. */
+    private float radio = 0.95f;
     private Material mat;
     private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
     private boolean girar = true, pausa;
@@ -232,7 +236,7 @@ public final class Motor extends SimpleApplication {
         fb.setSrgb(true);
         viewPort.setOutputFrameBuffer(fb);
         cam.resize(w, h, true);
-        cam.setFrustumPerspective(40f, (float) w / h, 0.05f, 200f);
+        cam.setFrustumPerspective(40f, (float) w / h, Math.max(0.001f, radio * 0.05f), Math.max(200f, radio * 100f));
         lectura = BufferUtils.createByteBuffer(w * h * 4);
         fpp = new FilterPostProcessor(assetManager);
         bloom = new BloomFilter(glowModo);
@@ -320,21 +324,70 @@ public final class Motor extends SimpleApplication {
             case "cilindro" -> { m = new Cylinder(24, 64, 0.5f, 1.2f, true); rot.fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X); }
             case "toro" -> { m = new Torus(64, 32, 0.22f, 0.6f); rot.fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X); }
             case "cubo" -> m = new Box(0.55f, 0.55f, 0.55f);
-            default -> { evento("error", "msg", "no conozco el modelo «" + nombre + "»"); return; }
+            default -> {
+                if (nombre.contains("/") || nombre.contains(".")) { cargarModelo(nombre); return; }
+                evento("error", "msg", "no conozco el modelo «" + nombre + "»");
+                return;
+            }
         }
-        Material actual = geo != null ? geo.getMaterial() : null;
-        if (geo != null) geo.removeFromParent();
-        geo = new Geometry(nombre, m);
+        Geometry g = new Geometry(nombre, m);
         if (!desp.equals(Vector3f.ZERO)) {
             // la malla del plano empieza en una esquina: se la corre para que gire alrededor de su centro
             m.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, desplazar(m, desp));
             m.updateBound();
         }
-        geo.setLocalRotation(rot);
-        if (actual != null) geo.setMaterial(actual);
+        g.setLocalRotation(rot);
+        cambiarModelo(g, nombre);
+    }
+
+    /** Un modelo del proyecto (.glb, .gltf, .j3o, .obj), por su ruta de asset. Sin caché: así toma lo recién exportado. */
+    private void cargarModelo(String asset) {
+        com.jme3.scene.Spatial s;
+        try {
+            assetManager.deleteFromCache(new com.jme3.asset.ModelKey(asset));
+            s = assetManager.loadModel(asset);
+        } catch (Exception e) {
+            evento("error", "msg", "no pude cargar el modelo «" + asset + "»: " + (e.getMessage() == null ? e : e.getMessage().trim()), "modelo", asset);
+            evento("modelo", "nombre", modelo);
+            return;
+        }
+        usada(asset);
+        // centrado en el origen, sin cambiarle el tamaño (hay shaders que miden en metros)
+        Node n = new Node(asset);
+        n.attachChild(s);
+        n.updateGeometricState();
+        if (n.getWorldBound() instanceof com.jme3.bounding.BoundingBox b) s.move(b.getCenter().negate());
+        cambiarModelo(n, asset);
+    }
+
+    private void cambiarModelo(com.jme3.scene.Spatial nuevo, String nombre) {
+        if (geo != null) geo.removeFromParent();
+        geo = nuevo;
+        geo.updateGeometricState();
+        float r = 0.95f;
+        if (geo.getWorldBound() instanceof com.jme3.bounding.BoundingBox b) r = b.getExtent(null).length();
+        else if (geo.getWorldBound() instanceof com.jme3.bounding.BoundingSphere b) r = b.getRadius();
+        if (r > 0 && Float.isFinite(r)) {
+            dist *= r / radio; // se ve del mismo tamaño que lo anterior
+            radio = r;
+        }
+        // el plano cercano, en proporción (cambiar solo el cercano agranda el campo visual: se rearma todo)
+        cam.setFrustumPerspective(40f, (float) cam.getWidth() / cam.getHeight(), Math.max(0.001f, radio * 0.05f), Math.max(200f, radio * 100f));
+        if (mat != null) geo.setMaterial(mat);
         rootNode.attachChild(geo);
         modelo = nombre;
-        evento("modelo", "nombre", nombre);
+        evento("modelo", "nombre", nombre, "radio", Math.round(radio * 1000) / 1000.0, "geometrias", contarGeometrias(geo));
+        if (mat != null) {
+            try { precompilar(mat); }
+            catch (Exception ex) { fallo(ex, material); } // un modelo sin lo que el shader pide (UV, tangentes…)
+        }
+    }
+
+    private static int contarGeometrias(com.jme3.scene.Spatial s) {
+        if (s instanceof Geometry) return 1;
+        int n = 0;
+        if (s instanceof Node nd) for (var c : nd.getChildren()) n += contarGeometrias(c);
+        return n;
     }
 
     private static float[] desplazar(Mesh m, Vector3f d) {
@@ -382,15 +435,15 @@ public final class Motor extends SimpleApplication {
      * que andaba; si no había ninguno, el de luces de jME.
      */
     private boolean probar(Material nuevo) {
-        Material viejo = geo.getMaterial();
+        Material viejo = mat;
         geo.setMaterial(nuevo);
         volcado = null;
         try {
             precompilar(nuevo);
         } catch (Exception ex) {
-            geo.setMaterial(viejo != null ? viejo : materialLighting());
+            if (viejo != null) geo.setMaterial(viejo);
             fallo(ex, nuevo.getMaterialDef().getAssetName());
-            if (viejo == null) { mat = geo.getMaterial(); material = LIGHTING; evento("material", "def", LIGHTING); avisarPerillas(); }
+            if (viejo == null) { mat = materialLighting(); geo.setMaterial(mat); material = LIGHTING; evento("material", "def", LIGHTING); avisarPerillas(); }
             return false;
         }
         mat = nuevo;
@@ -481,7 +534,7 @@ public final class Motor extends SimpleApplication {
                             continue;
                         }
                         String n = nombre.toString().toLowerCase();
-                        if (n.matches(".*\\.(frag|vert|glsl|glsllib|j3md|j3m|png|jpg|jpeg|tga|dds|ktx|hdr)$")) {
+                        if (n.matches(".*\\.(frag|vert|glsl|glsllib|j3md|j3m|png|jpg|jpeg|tga|dds|ktx|hdr|glb|gltf|bin|j3o|obj|mtl)$")) {
                             cambiados.add(relativo(p));
                             recargarEn = System.nanoTime() + 150_000_000L; // los editores guardan en varios pasos
                         }
@@ -517,6 +570,18 @@ public final class Motor extends SimpleApplication {
         java.util.Collections.sort(lista);
         assetManager.clearCache();
         String que = String.join(", ", lista);
+        // el modelo que se ve, vuelto a exportar: se lo carga de nuevo (con el material de ahora)
+        if (modelo.contains("/") || modelo.contains(".")) {
+            String dir = modelo.contains("/") ? modelo.substring(0, modelo.lastIndexOf('/') + 1) : "";
+            boolean delModelo = lista.stream().anyMatch(x -> x.equals(modelo) || (x.startsWith(dir) && x.matches(".*\\.(bin|mtl)$")));
+            if (delModelo) {
+                cargarModelo(modelo);
+                if (lista.stream().allMatch(x -> x.matches(".*\\.(glb|gltf|bin|j3o|obj|mtl)$"))) {
+                    evento("recargado", "archivos", que);
+                    return;
+                }
+            }
+        }
         // si lo que se pidió no compilaba, se lo vuelve a intentar con sus perillas
         if (!deseado.equals(material) && !(deseado.isEmpty() && material.equals(LIGHTING))) {
             Map<String, String> ps = deseadoParams;
@@ -718,7 +783,7 @@ public final class Motor extends SimpleApplication {
         }
         if (girar) yaw += tpf * 0.45f;
         pitch = FastMath.clamp(pitch, -1.45f, 1.45f);
-        dist = FastMath.clamp(dist, 1.4f, 40f); // los modelos miden ~1,4 m: más cerca, la cámara queda adentro
+        dist = FastMath.clamp(dist, radio * 1.5f, radio * 40f); // más cerca, la cámara queda adentro del modelo
         float cp = FastMath.cos(pitch);
         cam.setLocation(new Vector3f(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
         cam.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
