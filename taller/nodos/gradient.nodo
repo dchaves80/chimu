@@ -1,0 +1,10 @@
+name: Gradient
+about: A smooth blend between two colors along the surface (bottom to top), or along t if you connect it.
+group: Effects
+in vec3 from = 0
+in vec3 to = 1
+in float t = UV.y
+in float sharpness = 1.0
+out vec3 result
+code
+result = mix(from, to, pow(clamp(t, 0.0, 1.0), sharpness));

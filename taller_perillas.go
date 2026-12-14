@@ -198,6 +198,7 @@ func (a *App) tallerParam(k, v string, anotar bool) {
 
 func (t *Taller) anotarParam(k, v string) {
 	t.guardarEnLiga(k, v) // si está ligada a un JSON del juego, se guarda ahí
+	t.perillaDelGrafo(k, v)
 	if v == "" {
 		v = "none"
 	}

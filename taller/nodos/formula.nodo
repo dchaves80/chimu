@@ -1,0 +1,9 @@
+name: Formula
+about: Your own math. Edit its code: use a, b, c and write result.
+group: Math
+in float a = 0
+in float b = 0
+in float c = 0
+out float result
+code
+result = a * b + c;

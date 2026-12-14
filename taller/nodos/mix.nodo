@@ -1,0 +1,9 @@
+name: Mix
+about: Goes from a to b as t goes from 0 to 1.
+group: Math
+in vec3 a = 0
+in vec3 b = 1
+in float t = 0.5
+out vec3 result
+code
+result = mix(a, b, clamp(t, 0.0, 1.0));

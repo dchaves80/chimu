@@ -1,0 +1,7 @@
+name: Fresnel
+about: Bright at the edges seen from the side, dark facing the camera. Power makes the edge thinner.
+group: Effects
+in float power = 2.0
+out float result
+code
+result = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), power);

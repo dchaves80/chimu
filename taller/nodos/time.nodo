@@ -1,0 +1,7 @@
+name: Time
+about: Seconds since the game started. Feed it to anything that moves.
+group: Inputs
+in float speed = 1.0
+out float seconds
+code
+seconds = TIME * speed;

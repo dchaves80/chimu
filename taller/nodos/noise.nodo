@@ -1,0 +1,16 @@
+name: Noise
+about: Soft random spots that don't repeat, like stone or smoke. Scale makes them smaller.
+group: Effects
+in vec2 uv = UV
+in float scale = 8.0
+out float result
+global
+float chimuHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float chimuNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(chimuHash(i), chimuHash(i + vec2(1.0, 0.0)), u.x),
+               mix(chimuHash(i + vec2(0.0, 1.0)), chimuHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+code
+result = chimuNoise(uv * scale);

@@ -1,0 +1,7 @@
+name: Output
+about: What the material shows. Color is what you see; glow is what the bloom makes shine.
+group: Output
+in vec3 color = 1
+in float alpha = 1
+in vec3 glow = 0
+code

@@ -84,6 +84,8 @@ public final class Motor extends SimpleApplication {
     private final List<Path> recursos = new ArrayList<>();
     /** La carpeta del proyecto: hay juegos (Vein Diggers) que cargan assets desde ahí. Se registra después de los recursos. */
     private Path raiz;
+    /** El shader temporal que escribe Chimu desde un grafo: va primero, y no se vigila (Chimu avisa cuándo recargar). */
+    private Path trabajo;
     /** Carpetas sueltas (de la raíz) que hay que vigilar porque de ahí salió una textura en uso. */
     private final java.util.concurrent.ConcurrentLinkedQueue<Path> porVigilar = new java.util.concurrent.ConcurrentLinkedQueue<>();
     static Motor YO;
@@ -131,6 +133,7 @@ public final class Motor extends SimpleApplication {
                 case "--alto" -> m.alto = Integer.parseInt(args[++i]);
                 case "--recursos" -> m.recursos.add(Path.of(args[++i]));
                 case "--raiz" -> m.raiz = Path.of(args[++i]);
+                case "--trabajo" -> m.trabajo = Path.of(args[++i]);
                 case "--luz" -> m.luz = args[++i];
                 case "--bloom" -> { // --bloom no | INTENSIDAD[:Objects|Scene]
                     String b = args[++i];
@@ -504,7 +507,9 @@ public final class Motor extends SimpleApplication {
 
     /** Donde se buscan los assets, en orden: las carpetas de recursos y la raíz del proyecto. */
     List<Path> carpetas() {
-        List<Path> l = new ArrayList<>(recursos);
+        List<Path> l = new ArrayList<>();
+        if (trabajo != null) l.add(trabajo);
+        l.addAll(recursos);
         if (raiz != null) l.add(raiz);
         return l;
     }
@@ -885,7 +890,12 @@ public final class Motor extends SimpleApplication {
                 case "girar" -> girar = o.get("si").getAsBoolean();
                 case "pausa" -> pausa = o.get("si").getAsBoolean();
                 case "modelo" -> ponerModelo(o.get("nombre").getAsString());
+                case "recargar" -> { // el grafo cambió: Chimu ya escribió el shader nuevo
+                    cambiados.add(o.has("que") ? o.get("que").getAsString() : "graph");
+                    recargar();
+                }
                 case "material" -> {
+                    if (o.has("fresco")) assetManager.clearCache();
                     Map<String, String> ps = new LinkedHashMap<>();
                     if (o.has("params")) for (var e : o.getAsJsonObject("params").entrySet()) ps.put(e.getKey(), e.getValue().getAsString());
                     ponerMaterial(o.has("def") ? o.get("def").getAsString() : "", ps);

@@ -1,0 +1,7 @@
+name: Number
+about: A number you can tune: it becomes a knob of the material.
+group: Knobs
+param float value = 1.0
+out float result
+code
+result = value;

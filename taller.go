@@ -116,8 +116,11 @@ type Taller struct {
 	envios    int    // cuántas órdenes se le mandaron al motor
 	nMarca    int64
 	noGuardar bool // una perilla a prueba: no va al JSON ligado
-	pend      map[int64]*pendienteTaller
-	cam       map[string]any // la cámara, como la contó el motor
+	// el grafo de nodos abierto (taller_grafo.go) y la carpeta del shader temporal
+	gr      estadoGrafo
+	trabajo string
+	pend    map[int64]*pendienteTaller
+	cam     map[string]any // la cámara, como la contó el motor
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -224,6 +227,9 @@ func (a *App) arrancarTaller(mostrar bool, actor string) {
 	case t.mod.Build != "":
 		args = append(args, "--bloom", "no")
 	}
+	t.trabajo = carpetaTrabajo(t.raiz)
+	os.MkdirAll(t.trabajo, 0o755)
+	args = append(args, "--trabajo", t.trabajo)
 	for _, r := range t.mod.Recursos {
 		args = append(args, "--recursos", r)
 	}
@@ -470,6 +476,9 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.msg, t.codigo = s("msg"), ""
 		if arch := s("archivo"); arch != "" && f("linea") > 0 { // un shader que no compila: el archivo y la línea
 			t.msg = fmt.Sprintf("%s:%d  %s", arch, int(f("linea")), s("detalle"))
+			if nodo := t.errorDeGrafo(arch, int(f("linea"))); nodo != "" {
+				t.msg = nodo + ": " + s("detalle") + "  (" + t.msg + ")"
+			}
 			t.codigo = s("texto")
 		}
 		t.anotar("ERROR " + t.msg)

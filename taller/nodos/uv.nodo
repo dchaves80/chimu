@@ -1,0 +1,10 @@
+name: UV
+about: Where on the model's surface we are (0 to 1 across its texture coordinates).
+group: Inputs
+out vec2 uv
+out float u
+out float v
+code
+uv = UV;
+u = UV.x;
+v = UV.y;

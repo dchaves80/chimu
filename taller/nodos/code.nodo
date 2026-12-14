@@ -1,0 +1,9 @@
+name: GLSL code
+about: Your own shader code, for whatever has no node. Edit it: colors a and b, number t, write result.
+group: Code
+in vec3 a = 1
+in vec3 b = 0
+in float t = 0
+out vec3 result
+code
+result = a + b * t;

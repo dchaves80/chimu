@@ -42,6 +42,18 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
   chimu taller photo FILE.png     what the lab shows right now (the same frame the person sees)
 
+Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
+  chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
+  chimu taller graphs             the graphs of the module · graph new NAME · graph open NAME
+  chimu taller graph              the open graph: its nodes, values, wires (← from) and knobs
+  chimu taller node add TYPE [--knob NAME] [--at X Y]     prints its id (n2, n3…)
+  chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
+  chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME
+  chimu taller node code ID [--file F | --reset]          see or replace a node's own GLSL code
+  chimu taller graph code         the generated shader (the live one, outside the game)
+  chimu taller graph save         write the graph and its material into the game
+  Every change regenerates the shader and recompiles it at once; an error names its node.
+
   chimu taller variants K V1 V2 [V3…] [--dir DIR]   one photo per value of knob K (the knob goes back),
                                   and an opciones.json ready for «chimu elegir» (run that in the background)
   chimu taller measure FILE.png [X Y W H]           mean color of a zone (fractions 0–1 or pixels)
@@ -60,6 +72,8 @@ var talSubordenes = map[string]string{
 	"perilla": "perilla", "knob": "perilla", "param": "perilla", "perillas": "estado", "knobs": "estado",
 	"luz": "luz", "light": "luz", "bloom": "bloom", "girar": "girar", "rotate": "girar",
 	"camara": "camara", "camera": "camara", "ligar": "ligar", "bind": "ligar", "variante": "variante", "variant": "variante",
+	"grafo": "grafo", "graph": "grafo", "grafos": "grafos", "graphs": "grafos", "nodos": "nodos", "nodes": "nodos",
+	"nodo": "nodo", "node": "nodo", "cable": "cable", "wire": "cable", "soltar": "soltar", "unwire": "soltar",
 	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
@@ -148,7 +162,7 @@ func (a *App) ordenTaller(o orden) string {
 		}
 		a.cerrarTaller()
 		return "Lab closed (engine stopped)."
-	case "modulos", "materiales", "modelos":
+	case "modulos", "materiales", "modelos", "grafos", "nodos":
 		if !vivo {
 			a.arrancarTaller(false, actor)
 		}
@@ -170,6 +184,11 @@ func (a *App) ordenTaller(o orden) string {
 	defer func() { t.actor = "" }()
 	foto := ""
 	switch que {
+	case "grafo", "nodo", "cable", "soltar":
+		r, esperar := a.ordenGrafo(que, args, o)
+		if !esperar {
+			return r
+		}
 	case "abrir":
 	case "mostrar":
 		if !a.vistaTal {
@@ -597,6 +616,20 @@ func (a *App) listaTaller(que, filtro string) string {
 			}
 			fmt.Fprintf(&b, "%s%s\n", marca, m)
 		}
+	case "grafos":
+		gs := t.grafosDe()
+		if len(gs) == 0 {
+			b.WriteString("No graphs in this module yet: chimu taller graph new NAME")
+		}
+		for _, g := range gs {
+			marca := "  "
+			if t.gr.g != nil && t.gr.g.Nombre == g {
+				marca = "● "
+			}
+			fmt.Fprintf(&b, "%s%s\n", marca, g)
+		}
+	case "nodos":
+		b.WriteString(t.textoNodos())
 	case "modelos":
 		if !t.lm.leidos {
 			t.lm.todos, t.lm.leidos = modelosDe(t.mod, t.raiz), true

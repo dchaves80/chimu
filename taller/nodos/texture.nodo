@@ -1,0 +1,11 @@
+name: Texture
+about: An image from the project, read where the UV says: it becomes a knob of the material.
+group: Knobs
+param texture image
+in vec2 uv = UV
+out vec3 rgb
+out float alpha
+code
+vec4 c = texture2D(image, uv);
+rgb = c.rgb;
+alpha = c.a;

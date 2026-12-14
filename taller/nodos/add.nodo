@@ -1,0 +1,8 @@
+name: Add
+about: a + b.
+group: Math
+in vec3 a = 0
+in vec3 b = 0
+out vec3 result
+code
+result = a + b;

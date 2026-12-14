@@ -1,0 +1,9 @@
+name: Pulse
+about: Goes up and down with time, like a heartbeat. 1 at its brightest; depth says how far down it goes.
+group: Effects
+in float time = TIME
+in float speed = 3.0
+in float depth = 0.35
+out float result
+code
+result = 1.0 - depth * (0.5 + 0.5 * sin(time * speed));

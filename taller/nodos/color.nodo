@@ -1,0 +1,9 @@
+name: Color
+about: A color you can tune: it becomes a knob of the material.
+group: Knobs
+param color value = #ffffff
+out vec3 rgb
+out float alpha
+code
+rgb = value.rgb;
+alpha = value.a;

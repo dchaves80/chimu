@@ -84,13 +84,34 @@ Lo que quedó probado de paso:
 
 **Cuándo está:** un agente, solo por comando, cambia una perilla, saca dos fotos, mide la diferencia de color entre dos gemas y le manda a David un `chimu elegir` con tres variantes. Con la solapa abierta, David ve cada paso.
 
-### Etapa 3 · Los nodos
-- El grafo en un archivo propio; el taller genera un `.j3md` con su `.vert` y `.frag` comunes de jME. El juego no depende del editor (b1).
-- El editor de grafos en la solapa: cajas, cables, vista previa chica en cada nodo, nombres en palabras.
-- Los nodos de la primera versión (d1): perillas, color, textura, tiempo, degradé, latido, ruido, fresnel, fórmula y código GLSL.
-- **Nodos propios:** un nodo es un archivo (nombre, para qué sirve, entradas y salidas con tipo y valor por defecto, y su pedazo de GLSL). Los del editor están hechos igual. Un grupo de nodos se guarda como un nodo nuevo. Los del proyecto viven en una carpeta del proyecto.
+### Etapa 3 · Los nodos ← *en curso*
+Cómo se ve (lo que David quería desde el principio, 2026-12-14):
+
+```
+┌ MATERIAL ─────────┐┌ GRAPH // GEMA ───────────────────────────────────────────┐┌ AGENTS ─────────┐
+│ PALETTE           ││  ┌─ Color ──────┐                                        ││ SHADERS         │
+│  ▸ Knobs          ││  │ ■ #d850f0    │──┐   ┌─ Multiply ───┐                  ││ > agrego un     │
+│    Color  Number  ││  └──────────────┘  ├──▶│ a × b        │──┐  ┌─ Add ────┐ ││   fresnel para  │
+│  ▸ Effects        ││  ┌─ Time ───────┐  │   │ [mini view]  │  ├─▶│ a + b    │ ││   los bordes    │
+│    Pulse  Noise   ││  └──────────────┘ ┌┘   └──────────────┘  │  └────┬─────┘ ││                 │
+│    Fresnel  …     ││  ┌─ Pulse ───────┐│                      │       ▼       ││                 │
+│  ▸ Formula        ││  │ speed  ○──3.2 │┘  ┌─ Fresnel ─────┐   │  ╔═ OUTPUT ═╗ ││                 │
+│  ▸ GLSL code      ││  │ [mini view]   │   │ edge  ○──2.0  │───┘  ║ color    ║ ││                 │
+│  ▸ Mine (custom)  ││  └───────────────┘   └───────────────┘      ║ glow     ║ ││                 │
+│                   ││                                             ╚══════════╝ ││                 │
+├───────────────────┤├─ PREVIEW ──────────┬─ LOG // WHO DID WHAT ───────────────┤│                 │
+│ knobs             ││   ◆ (spinning)     │ 01:12  SHADERS: + Fresnel node      ││                 │
+└───────────────────┘└────────────────────┴─────────────────────────────────────┘└─────────────────┘
+```
+
+- [x] **Los nodos son archivos** (2026-12-14): `taller/nodos/*.nodo`, uno por nodo: su nombre, para qué sirve, sus entradas (con su valor si no hay cable), sus perillas, sus salidas y **su propio código GLSL**. Los 15 de fábrica (d1): Color, Number y Texture (perillas), Time, UV, Pulse, Gradient, Noise, Fresnel, Add, Multiply, Mix, Formula, GLSL code y Output. Los del proyecto van en `<raíz>/taller/nodos/` y están hechos igual (uno con el mismo nombre reemplaza al de fábrica).
+- [x] **El generador** (2026-12-14): el grafo (`MatDefs/X.graph.json`, junto al material) → un `.j3md` común de jME con su `.vert`, su `.frag` y el `.frag` de la pasada Glow (el bloom). Ordena los nodos desde la salida (lo que no llega no se genera), convierte los tipos en los cables (un número a color, un color a número por su luminancia…), y las perillas de los nodos son las del material. Avisa un ciclo, un cable a un puerto que no existe, dos perillas con un nombre.
+- [x] **El shader temporal** (2026-12-14): con cada cambio se escribe en una carpeta de trabajo, fuera del juego (`~/.cache/chimu/taller/…`), y el motor lo recompila enseguida. Un error de compilación dice **de qué nodo** es («node n9 (Formula): syntax error»). Recién `graph save` escribe el grafo y su material en el juego.
+- [x] **Por comando** (2026-12-14): `chimu taller nodes` (la paleta), `graph new|open|save|code`, `node add|rm|set|knob|code|move`, `wire`, `unwire`, `graphs`. Probado armando la gema que late con brillo en los bordes, 8 nodos, sin escribir GLSL, y guardándola en una copia de Vein Diggers.
+- **El código de un nodo se edita:** `node code ID --file F` (ya anda); en la solapa, doble clic en el nodo. Un nodo con código propio se puede guardar como nodo nuevo del proyecto, y queda en la paleta.
+- **El editor de grafos en la solapa:** cajas, cables, arrastrar desde la paleta, unir puertos con el mouse, vista previa chica en cada nodo, la pestaña CODE con el shader temporal en vivo y el nodo con error en rojo.
+- Un grupo de nodos se guarda como un nodo nuevo.
 - Los shaders escritos a mano se abren como un solo nodo de código, y se pueden ir pasando a nodos (c1).
-- Los agentes arman y unen nodos por la API, y la persona los ve aparecer.
 
 **Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
 
