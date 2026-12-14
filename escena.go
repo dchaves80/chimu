@@ -76,6 +76,7 @@ type particula struct {
 
 type Entidad struct {
 	M         *Miembro
+	lunas     map[string]*lunaVis // sus procesos en segundo plano (lunas.go)
 	Pos       rl.Vector3
 	forma     int
 	energia   float32 // 0..1, suavizada
@@ -119,6 +120,7 @@ type Escena struct {
 	malla                        rl.Mesh
 	mat                          rl.Material
 	brillo                       rl.Texture2D
+	Mouse                        rl.Vector2 // el mouse, en coordenadas del panel (para los rótulos de las lunas)
 	locT, locA, locO, locC, locI int32
 	rt                           rl.RenderTexture2D
 	rtW, rtH                     int32
@@ -331,6 +333,9 @@ func lerp(a, b, t float32) float32 { return a + (b-a)*t }
 // Actualizar: estados -> parámetros suavizados.
 func (e *Escena) Actualizar(dt float32, habla map[string]float32) {
 	e.t += dt
+	for _, en := range e.Ents {
+		e.sincronizarLunas(en)
+	}
 	if !e.arrastre {
 		e.angulo += dt * 0.06
 	}
@@ -500,6 +505,7 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 			for _, ef := range en.efectos {
 				ef.brillos(e.cam, e.brillo, c, en.escala(), t)
 			}
+			e.dibujarLunas(en)
 		}
 		for _, ry := range e.rayos {
 			if ry.de == en && ry.edad < 1.2 {
@@ -537,6 +543,13 @@ func (e *Escena) Dibujar(w, h int32, seleccion string, fu *Fuente, fc *Fuente) r
 		en.Pantalla = cp
 		en.RadioPant = float32(math.Abs(float64(borde.Y - cp.Y)))
 		rotulo(fu, fc, en, sp, en.M.ID == seleccion, t)
+	}
+	for _, en := range e.Ents { // al pasar el mouse por una luna: qué es
+		for _, v := range en.lunas {
+			v.pant = rl.GetWorldToScreenEx(v.pos, e.cam, w, h)
+			v.enPantalla = !en.oculta
+		}
+		rotuloLuna(fu, en, e.Mouse, w)
 	}
 	if e.hayAsiento && e.mesaOn > 0.5 {
 		p := rl.GetWorldToScreenEx(rl.Vector3{X: e.asiento.X, Y: 1.95, Z: e.asiento.Z}, e.cam, w, h)

@@ -337,6 +337,7 @@ func (a *App) cuadro() {
 		tituloNucleo = "CORE // HOME"
 	}
 	in := panel(a.fUI, a.areaEsc.X, a.areaEsc.Y, a.areaEsc.Width, a.areaEsc.Height, tituloNucleo, rojoNeon, a.t)
+	a.esc.Mouse = rl.Vector2Subtract(rl.GetMousePosition(), rl.Vector2{X: in.X, Y: in.Y - 4})
 	tex := a.esc.Dibujar(int32(in.Width), int32(in.Height+10), a.sel, a.fUI, a.fUIc)
 	rl.DrawTexturePro(tex, rl.Rectangle{Width: float32(tex.Width), Height: -float32(tex.Height)},
 		rl.Rectangle{X: in.X, Y: in.Y - 4, Width: in.Width, Height: in.Height + 10}, rl.Vector2{}, 0, rl.White)

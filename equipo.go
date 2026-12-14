@@ -314,6 +314,8 @@ type Miembro struct {
 	Cwd                  string
 	Estado               string // busy, idle, apagado
 	Pid                  int
+	Lunas                []Luna            // sus procesos en segundo plano (lunas.go)
+	FinLuna              map[string]string // cómo terminó cada uno: ok | fail
 }
 
 type Vigia struct {
@@ -329,7 +331,10 @@ type Vigia struct {
 	pids     map[string]string // pid -> nombre de sesión
 	orq      string
 	sim      bool
-	fin      atomic.Bool // se cerró el equipo: el vigía deja de leer
+	lunas    map[string]*estadoLuna     // id de tarea -> lo que se sabe (descripción, final)
+	tamTrans map[string]int64           // transcripción -> tamaño la última vez que se leyó por las lunas
+	buscados map[string]map[string]bool // transcripción -> qué tareas se buscaron esa vez
+	fin      atomic.Bool                // se cerró el equipo: el vigía deja de leer
 }
 
 type Pedido struct{ N, Fecha, Quien, Que, Estado string }
@@ -421,6 +426,7 @@ func (v *Vigia) leer(primera bool) {
 			est = a.Status
 			m.SessionID, m.Cwd, m.Pid = a.SessionID, a.Cwd, a.Pid
 		}
+		v.leerLunas(m, ok)
 		v.mu.Lock()
 		m.Estado = est
 		v.mu.Unlock()

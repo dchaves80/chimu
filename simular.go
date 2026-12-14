@@ -4,6 +4,7 @@ package main
 // Claude. Cambia estados, usa herramientas y se manda mensajes.
 
 import (
+	"fmt"
 	"math/rand"
 	"time"
 )
@@ -43,6 +44,7 @@ func (v *Vigia) Simular() {
 				m.Estado = "busy"
 			}
 		}
+		simularLunas(v.Miembros)
 		m := v.Miembros[rand.Intn(len(v.Miembros))]
 		if m.Estado == "apagado" {
 			v.mu.Unlock()
@@ -73,5 +75,25 @@ func (v *Vigia) Simular() {
 		}
 		v.nuevos = append(v.nuevos, e)
 		v.mu.Unlock()
+	}
+}
+
+// simularLunas: de vez en cuando un agente lanza algo en segundo plano, o se le termina (a veces mal).
+var lunasSim = []string{"Compilar el POC 6", "Servidor de prueba en :8080", "Exportar el .glb desde Blender", "Tests del motor", "Autoprueba larga"}
+
+func simularLunas(ms []*Miembro) {
+	for _, m := range ms {
+		if m.FinLuna == nil {
+			m.FinLuna = map[string]string{}
+		}
+		if m.Estado != "apagado" && len(m.Lunas) < 3 && rand.Float32() < 0.12 {
+			id := fmt.Sprintf("sim%d", rand.Intn(1e6))
+			m.Lunas = append(m.Lunas, Luna{ID: id, Que: lunasSim[rand.Intn(len(lunasSim))], Desde: time.Now()})
+		}
+		if len(m.Lunas) > 0 && rand.Float32() < 0.015 {
+			i := rand.Intn(len(m.Lunas))
+			m.FinLuna[m.Lunas[i].ID] = map[bool]string{true: "fail", false: "ok"}[rand.Float32() < 0.3]
+			m.Lunas = append(m.Lunas[:i:i], m.Lunas[i+1:]...)
+		}
 	}
 }
