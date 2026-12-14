@@ -104,11 +104,11 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   Example: chimu taller knob ColorMap --flip off
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
                                   [--at X Y Z] [--follow model|camera] [--ambient auto|on|off]
-                                  The test lights: studio (white, from above and to the side), dark (almost black), lamp (from the camera, like a
-                                  helmet lamp), torch (warm point light that flickers with g_Time) and sun (with the
-                                  sky's ambient). Naming a light, even the one already on, puts it back as it comes:
-                                  direction, color and strength. Without a name, the options adjust
-                                  the light that is on:
+                                  The test lights: studio (white, from above and to the side), dark (almost
+                                  black), lamp (from the camera, like a helmet lamp), torch (a warm point light that
+                                  flickers with g_Time) and sun (with the sky's ambient). Naming a light, even the
+                                  one already on, puts it back as it comes: direction, color and strength. Without
+                                  a name, the options adjust the light that is on:
                                     --yaw/--pitch   where the main light comes from, in degrees (pitch 5: grazing)
                                     --color         its color; --intensity scales it (0: off; raising it again
                                                     brings the color back)
