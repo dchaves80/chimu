@@ -14,5 +14,7 @@ Ideas para Chimu, sin orden de compromiso. Se charlan antes de construirlas.
 ## La más espectacular
 6. **Voz en las reuniones.** La persona habla con el micrófono en vez de escribir, y cada agente contesta con su propia voz mientras su entidad late al hablar.
 
+8. **Las lunas del agente (idea de David, 2026-12-14).** Cada proceso que un agente lanza aparte o en segundo plano (una compilación, el juego corriendo, un servidor, un test) es una esferita que orbita su entidad, **del mismo color del agente**. Nace con un destello en el agente y un rayo que sale de él hasta donde aparece la esfera, que entra en órbita; con varios procesos, cada una en su órbita (otra altura, otra velocidad). Al pasar el mouse dice qué es («mvn package · hace 2 min»). Al terminar bien se apaga suave y vuelve al agente; si falló, parpadea en rojo y se va. Así se ve de un vistazo quién tiene cosas corriendo. Cómo saberlo: la transcripción de su sesión (`~/.claude/projects/…/<sesión>.jsonl`: cada comando con `run_in_background`, su descripción y su resultado) dice qué lanzó y para qué; sus procesos hijos (`/proc`) confirman si sigue vivo. Leer el «shell» de su pantalla también andaría, pero se rompe si Claude Code cambia ese texto.
+
 ## Arreglos
 7. **Orquestador heredado de otra carpeta.** Un proyecto que viene del `cuadrilla` de tmux puede tener guardado como orquestador una sesión de otra carpeta (la de quien lo orquestaba antes). Al abrirlo, Chimu debería avisarlo y ofrecer crearle un orquestador propio.
