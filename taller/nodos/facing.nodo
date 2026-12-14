@@ -1,0 +1,6 @@
+name: Facing
+about: 1 where the surface looks straight at the camera, 0 where it is seen edge-on. It changes as you move around.
+group: Inputs
+out float result
+code
+result = clamp(dot(NORMAL, VIEW), 0.0, 1.0);

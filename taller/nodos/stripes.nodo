@@ -1,0 +1,12 @@
+name: Stripes
+about: Thin parallel lines, like the grooves of a hologram that split the light. Count: how many across; angle turns them.
+group: Effects
+in vec2 uv = UV
+in float count = 80.0
+in float angle = 0.6
+in float thickness = 0.5
+out float result
+code
+vec2 d = vec2(cos(angle), sin(angle));
+float s = abs(fract(dot(uv, d) * count) - 0.5) * 2.0;
+result = 1.0 - smoothstep(thickness - 0.15, thickness, s);

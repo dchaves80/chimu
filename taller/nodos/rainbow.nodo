@@ -1,0 +1,10 @@
+name: Rainbow
+about: Turns a number into a rainbow color, going round: 0 red, 0.33 green, 0.66 blue, 1 red again.
+group: Effects
+in float hue = 0
+in float saturation = 1.0
+in float brightness = 1.0
+out vec3 rgb
+code
+vec3 k = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+rgb = brightness * mix(vec3(1.0), k, saturation);

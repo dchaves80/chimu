@@ -104,7 +104,7 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 └───────────────────┘└────────────────────┴─────────────────────────────────────┘└─────────────────┘
 ```
 
-- [x] **Los nodos son archivos** (2026-12-14): `taller/nodos/*.nodo`, uno por nodo: su nombre, para qué sirve, sus entradas (con su valor si no hay cable), sus perillas, sus salidas y **su propio código GLSL**. Los 15 de fábrica (d1): Color, Number y Texture (perillas), Time, UV, Pulse, Gradient, Noise, Fresnel, Add, Multiply, Mix, Formula, GLSL code y Output. Los del proyecto van en `<raíz>/taller/nodos/` y están hechos igual (uno con el mismo nombre reemplaza al de fábrica).
+- [x] **Los nodos son archivos** (2026-12-14): `taller/nodos/*.nodo`, uno por nodo: su nombre, para qué sirve, sus entradas (con su valor si no hay cable), sus perillas, sus salidas y **su propio código GLSL**. Los de fábrica: Color, Number y Texture (perillas), Time, UV, Facing, Pulse, Gradient, Noise, Fresnel, Rainbow, Stripes, Add, Multiply, Mix, Formula, GLSL code y Output (Facing, Rainbow y Stripes llegaron con el ejemplo del holograma). Los del proyecto van en `<raíz>/taller/nodos/` y están hechos igual (uno con el mismo nombre reemplaza al de fábrica).
 - [x] **El generador** (2026-12-14): el grafo (`MatDefs/X.graph.json`, junto al material) → un `.j3md` común de jME con su `.vert`, su `.frag` y el `.frag` de la pasada Glow (el bloom). Ordena los nodos desde la salida (lo que no llega no se genera), convierte los tipos en los cables (un número a color, un color a número por su luminancia…), y las perillas de los nodos son las del material. Avisa un ciclo, un cable a un puerto que no existe, dos perillas con un nombre.
 - [x] **El shader temporal** (2026-12-14): con cada cambio se escribe en una carpeta de trabajo, fuera del juego (`~/.cache/chimu/taller/…`), y el motor lo recompila enseguida. Un error de compilación dice **de qué nodo** es («node n9 (Formula): syntax error»). Recién `graph save` escribe el grafo y su material en el juego.
 - [x] **Por comando** (2026-12-14): `chimu taller nodes` (la paleta), `graph new|open|save|code`, `node add|rm|set|knob|code|move`, `wire`, `unwire`, `graphs`. Probado armando la gema que late con brillo en los bordes, 8 nodos, sin escribir GLSL, y guardándola en una copia de Vein Diggers.
@@ -112,6 +112,9 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 - [x] **El código de un nodo se edita** (2026-12-14): doble clic en el nodo (o ‹› EDIT ITS CODE): su GLSL, con lo que puede leer y escribir. APPLY (Ctrl+S) lo deja como código propio de ese nodo y recompila; **SAVE AS NEW NODE…** lo guarda como nodo del proyecto (`<raíz>/taller/nodos/`, grupo «Mine»), y queda en la paleta. Por comando: `node code ID --file F`.
 - Falta probar con el mouse de verdad (el arrastre, los cables, el editor): se probó por comando y con fotos.
 - La vista previa chica en cada nodo (lo que sale de él).
+- Acercar y alejar el lienzo (hoy solo se mueve), y encuadrar todo el grafo.
+
+**Ejemplo: el holograma de billete** (2026-12-14, armado por comando en una copia de Vein Diggers, `HologramaNodos`): Facing + UV + Noise → una Formula da el tono → Rainbow; Stripes → otra Formula dice cuánto arcoíris deja ver cada rayita → Mix entre el metal (perilla Plata) y el arcoíris; un nodo GLSL code dibuja el sello (anillos y estrella) en una capa «más adentro» que se corre con la mirada (por eso parece 3D) → Add → color; el sello × Brillo → glow. Al girar, las franjas de color se corren y el sello cambia de color y de lugar.
 - Un grupo de nodos se guarda como un nodo nuevo.
 - Los shaders escritos a mano se abren como un solo nodo de código, y se pueden ir pasando a nodos (c1).
 
