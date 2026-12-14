@@ -9,13 +9,19 @@ package main
 // nota, más de 10 es otro color.
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"math"
+	"net"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 )
 
 type zona struct{ x0, y0, x1, y1 int }
@@ -206,4 +212,123 @@ func juicioDE(d float64) string {
 		return "clearly different"
 	}
 	return "another color"
+}
+
+// ---------- variantes para la bandeja ----------
+
+// llamarChimu: una orden al Chimu abierto, como `chimu <cmd> <args…>`, y su respuesta.
+func llamarChimu(cmd string, args ...string) (string, error) {
+	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("Chimu is not open")
+	}
+	defer c.Close()
+	cwd, _ := os.Getwd()
+	json.NewEncoder(c).Encode(orden{Cmd: cmd, Args: args, Quien: os.Getenv("CHIMU_ROL"), Cwd: cwd})
+	c.(*net.UnixConn).CloseWrite()
+	b, _ := io.ReadAll(c)
+	r := strings.TrimRight(string(b), "\n")
+	if strings.HasPrefix(r, "error") {
+		return r, fmt.Errorf("%s", r)
+	}
+	return r, nil
+}
+
+// variantesCLI: `chimu taller variants K V1 V2 … [--dir DIR]`: una foto por valor (con
+// todo lo demás como está), la perilla vuelve a su valor, y queda un opciones.json para
+// `chimu elegir` (el valor de ahora va marcado como el que está en uso).
+func variantesCLI(args []string) int {
+	falla := func(s string) int { fmt.Fprintln(os.Stderr, "error: "+s); return 1 }
+	dir := ""
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--dir" && i+1 < len(args) {
+			dir = args[i+1]
+			i++
+			continue
+		}
+		pos = append(pos, args[i])
+	}
+	if len(pos) < 3 {
+		return falla("variants KNOB VALUE1 VALUE2 [VALUE3…] [--dir DIR]")
+	}
+	k, vals := pos[0], pos[1:]
+	if len(vals) > 26 {
+		return falla("at most 26 values")
+	}
+	est, err := llamarChimu("taller", "state", "--json")
+	if err != nil {
+		return falla(err.Error())
+	}
+	var e struct {
+		Abierto  bool   `json:"abierto"`
+		Material string `json:"material"`
+		Modelo   string `json:"modelo"`
+		Luz      string `json:"luz"`
+		Girar    bool   `json:"girar"`
+		Perillas []struct {
+			K, V string
+		} `json:"perillas"`
+	}
+	json.Unmarshal([]byte(est), &e)
+	if !e.Abierto {
+		if _, err := llamarChimu("taller", "open"); err != nil {
+			return falla(err.Error())
+		}
+		est, _ = llamarChimu("taller", "state", "--json")
+		json.Unmarshal([]byte(est), &e)
+	}
+	antes, esta := "", false
+	for _, p := range e.Perillas {
+		if p.K == k {
+			antes, esta = p.V, true
+		}
+	}
+	if !esta {
+		return falla("the material has no knob «" + k + "»")
+	}
+	if e.Girar { // la misma cámara en todas las fotos
+		llamarChimu("taller", "rotate", "off")
+		defer llamarChimu("taller", "rotate", "on")
+	}
+	if dir == "" {
+		dir = filepath.Join("taller-variantes", time.Now().Format("20060102-150405")+"_"+k)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return falla(err.Error())
+	}
+	abs, _ := filepath.Abs(dir)
+	var ops []map[string]any
+	for i, v := range vals {
+		letra := string(rune('A' + i))
+		foto := filepath.Join(abs, strings.ToLower(letra)+".png")
+		if _, err := llamarChimu("taller", "knob", k, v, "--try"); err != nil {
+			llamarChimu("taller", "knob", k, antes, "--try")
+			return falla(fmt.Sprintf("%s = %s: %v", k, v, err))
+		}
+		if _, err := llamarChimu("taller", "photo", foto); err != nil {
+			llamarChimu("taller", "knob", k, antes, "--try")
+			return falla(err.Error())
+		}
+		op := map[string]any{"letra": letra, "nombre": k + " = " + v, "imagenes": []string{filepath.Base(foto)}}
+		if strings.EqualFold(strings.TrimSuffix(v, "ff"), strings.TrimSuffix(antes, "ff")) || v == antes {
+			op["provisoria"] = true
+		}
+		ops = append(ops, op)
+		fmt.Printf("%s  %s = %s  → %s\n", letra, k, v, foto)
+	}
+	if _, err := llamarChimu("taller", "knob", k, antes, "--try"); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: could not put "+k+" back to "+antes+": "+err.Error())
+	}
+	man := map[string]any{"titulo": fmt.Sprintf("%s · %s", nombreMaterial(e.Material), k),
+		"grupos": []map[string]any{{"clave": strings.ToLower(k), "titulo": "Which " + k + "?",
+			"que":      fmt.Sprintf("%s on %s, light %s. Same camera in every photo.", nombreMaterial(e.Material), nombreModelo(e.Modelo), talNombreLuz[e.Luz]),
+			"opciones": ops}}}
+	bs, _ := json.MarshalIndent(man, "", "  ")
+	mp := filepath.Join(abs, "opciones.json")
+	if err := os.WriteFile(mp, bs, 0o644); err != nil {
+		return falla(err.Error())
+	}
+	fmt.Printf("%s is back to %s.\nTo send them to the inbox (in the background, it waits for the answer):\n  chimu elegir %s\n", k, antes, mp)
+	return 0
 }

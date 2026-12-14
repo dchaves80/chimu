@@ -104,13 +104,20 @@ type Taller struct {
 	registro   []string // quién hizo qué (etapa 0: la persona y el motor)
 	errores    []string // lo último de la salida de error del motor
 	per        edicionPerillas
+	// los agentes invitados (taller_agentes.go)
+	invitados []string
+	consola   string // la que tiene el teclado ("" = el taller)
+	areaCons  map[string]rl.Rectangle
+	invPop    bool
+	rectInv   rl.Rectangle
 	// por comando (etapa 2, taller_api.go)
-	actor  string // quién da la orden que se está haciendo ("" = la persona, con el mouse)
-	nReg   int    // cuántas líneas se anotaron en total
-	envios int    // cuántas órdenes se le mandaron al motor
-	nMarca int64
-	pend   map[int64]*pendienteTaller
-	cam    map[string]any // la cámara, como la contó el motor
+	actor     string // quién da la orden que se está haciendo ("" = la persona, con el mouse)
+	nReg      int    // cuántas líneas se anotaron en total
+	envios    int    // cuántas órdenes se le mandaron al motor
+	nMarca    int64
+	noGuardar bool // una perilla a prueba: no va al JSON ligado
+	pend      map[int64]*pendienteTaller
+	cam       map[string]any // la cámara, como la contó el motor
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -594,6 +601,9 @@ func (a *App) entradaTaller() {
 		a.alternarTaller()
 		return
 	}
+	if a.entradaConsolaTaller() { // una consola del taller tiene el teclado (Esc también es suyo)
+		return
+	}
 	if !alt && a.teclearListaModelos() {
 		return
 	}
@@ -699,9 +709,12 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	t := a.tal
 	m := float32(14)
 	izqW := float32(400)
-	derW := float32(260)
-	if W < 1400 { // angosta: sin el panel de agentes (llega en la etapa 2) y la izquierda más chica
-		izqW, derW = float32(math.Max(300, math.Min(400, float64(W)*0.36))), 0
+	derW := a.anchoAgentes(W)
+	if W < 1400 { // angosta: la izquierda más chica, y el panel de agentes solo si hay alguno
+		izqW = float32(math.Max(300, math.Min(400, float64(W)*0.36)))
+		if t == nil || len(t.invitados) == 0 {
+			derW = 0
+		}
 	}
 	regH := float32(170)
 	cuerpoY := top + m
@@ -710,6 +723,7 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	acento := rl.Color{0xb0, 0x6c, 0xff, 255}
 
 	a.antesDelPanel()
+	a.antesDeAgentes()
 	a.antesDeModulos()
 	a.antesDeListaModelos()
 	vx0, vy0 := m+izqW+20, cuerpoY+330 // la lista de variantes, al lado del panel
@@ -775,8 +789,8 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	if derW > 0 {
 		dx := vx + vw + m
 		din := panel(a.fUI, dx, cuerpoY, derW, vistaH, "AGENTS", cianNeon, a.t)
-		for i, l := range acomodar(a.fUIc, "Invited agents will work here with their own session, and everyone sees everything everyone does. Coming in stage 2.", din.Width) {
-			a.fUIc.Texto(l, din.X, din.Y+4+float32(i)*22, tenue)
+		if t != nil {
+			a.panelAgentes(din)
 		}
 	}
 

@@ -757,59 +757,7 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 	if a.teclearChat() { // turno de la persona en la reunión: el teclado va a su chat
 		return
 	}
-	// el texto (se descarta si hay Alt o Ctrl: son atajos)
-	for {
-		r := rl.GetCharPressed()
-		if r == 0 {
-			break
-		}
-		if t != nil && !alt && !ctrl {
-			t.Texto(string(rune(r)))
-		}
-	}
-	if t == nil {
-		return
-	}
-	if ctrl && shift && rl.IsKeyPressed(rl.KeyV) {
-		t.Pegar(rl.GetClipboardText())
-	} else if ctrl && shift && rl.IsKeyPressed(rl.KeyC) {
-		if s := t.TextoSeleccion(); s != "" {
-			rl.SetClipboardText(s)
-		}
-	} else if ctrl && !alt {
-		for k := rl.KeyA; k <= rl.KeyZ; k++ {
-			if pulsada(int32(k)) && !(shift && (k == rl.KeyV || k == rl.KeyC)) {
-				t.enviar(ultraviolet.KeyPressEvent{Code: rune('a' + (k - rl.KeyA)), Mod: ultraviolet.ModCtrl})
-			}
-		}
-	}
-	if shift && pulsada(rl.KeyPageUp) {
-		t.Desplazar(t.rows / 2)
-	} else if shift && pulsada(rl.KeyPageDown) {
-		t.Desplazar(-t.rows / 2)
-	} else {
-		for k, code := range teclasEspeciales {
-			if pulsada(k) {
-				if !t.viva.Load() && code == ultraviolet.KeyEnter {
-					if t.Aviso == "" { // el orquestador no se reabre a mano: lo trae vigilarOrquestador
-						t.Arrancar()
-					}
-					continue
-				}
-				var mod ultraviolet.KeyMod
-				if shift {
-					mod |= ultraviolet.ModShift
-				}
-				if ctrl {
-					mod |= ultraviolet.ModCtrl
-				}
-				if alt {
-					mod |= ultraviolet.ModAlt
-				}
-				t.enviar(ultraviolet.KeyPressEvent{Code: code, Mod: mod})
-			}
-		}
-	}
+	a.teclearTerminal(t, alt, ctrl, shift)
 
 	// foco: solo la terminal elegida, y solo si la ventana tiene el foco
 	vent := rl.IsWindowFocused()
@@ -817,79 +765,9 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 		a.terms[id].Enfocar(vent && i == a.foco)
 	}
 
-	// ratón: si el programa pidió el mouse se lo mandamos (Shift lo saltea
-	// para seleccionar y copiar acá); si no, selección e historial propios.
 	mp := rl.GetMousePosition()
 	rueda := rl.GetMouseWheelMove()
-	for id, ar := range a.areaTerm {
-		if !rl.CheckCollisionPointRec(mp, ar) {
-			continue
-		}
-		tt := a.terms[id]
-		cw, ch := tt.cw, tt.ch
-		if cw == 0 {
-			continue
-		}
-		cx, cy := int((mp.X-ar.X)/cw), int((mp.Y-ar.Y)/ch)
-		alPrograma := tt.raton.Load() && !shift && tt.desplaz == 0
-		if rueda != 0 {
-			if alPrograma {
-				b := ultraviolet.MouseWheelUp
-				if rueda < 0 {
-					b = ultraviolet.MouseWheelDown
-				}
-				for k := 0; k < int(math.Ceil(math.Abs(float64(rueda)))); k++ {
-					tt.Raton(ultraviolet.MouseWheelEvent{X: cx, Y: cy, Button: b})
-				}
-			} else {
-				tt.Desplazar(int(rueda * 3))
-			}
-		}
-		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
-			a.enfocar(id)
-			a.arrastre = &struct {
-				id     string
-				x0, y0 int
-				prog   bool
-			}{id, cx, cy, alPrograma}
-			if alPrograma {
-				tt.Raton(ultraviolet.MouseClickEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
-			} else {
-				tt.sel = nil
-				tt.sucia.Store(true)
-			}
-		}
-	}
-	if a.arrastre != nil {
-		tt := a.terms[a.arrastre.id]
-		ar := a.areaTerm[a.arrastre.id]
-		suelto := rl.IsMouseButtonReleased(rl.MouseButtonLeft)
-		if tt.cw > 0 {
-			cx := clampI(int((mp.X-ar.X)/tt.cw), 0, tt.cols-1)
-			cy := clampI(int((mp.Y-ar.Y)/tt.ch), 0, tt.rows-1)
-			if a.arrastre.prog {
-				if d := rl.GetMouseDelta(); d.X != 0 || d.Y != 0 {
-					tt.Raton(ultraviolet.MouseMotionEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
-				}
-				if suelto {
-					tt.Raton(ultraviolet.MouseReleaseEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
-				}
-			} else {
-				if cx != a.arrastre.x0 || cy != a.arrastre.y0 || tt.sel != nil {
-					tt.sel = &seleccion{a.arrastre.x0, a.arrastre.y0, cx, cy}
-					tt.sucia.Store(true)
-				}
-				if suelto {
-					if s := tt.TextoSeleccion(); s != "" {
-						rl.SetClipboardText(s)
-					}
-				}
-			}
-		}
-		if suelto {
-			a.arrastre = nil
-		}
-	}
+	a.ratonTerminales(a.areaTerm, mp, rueda, shift)
 
 	// escena: arrastrar gira, rueda acerca, clic elige
 	if rl.CheckCollisionPointRec(mp, a.areaEsc) {
@@ -962,4 +840,139 @@ func (a *App) vigilarOrquestador(dt float32) {
 		t.Aviso = ""
 		t.Arrancar()
 	}
+}
+
+// teclearTerminal: el teclado va a la consola t (el texto, Ctrl+letra, las teclas especiales).
+func (a *App) teclearTerminal(t *Terminal, alt, ctrl, shift bool) {
+	// el texto (se descarta si hay Alt o Ctrl: son atajos)
+	for {
+		r := rl.GetCharPressed()
+		if r == 0 {
+			break
+		}
+		if t != nil && !alt && !ctrl {
+			t.Texto(string(rune(r)))
+		}
+	}
+	if t == nil {
+		return
+	}
+	if ctrl && shift && rl.IsKeyPressed(rl.KeyV) {
+		t.Pegar(rl.GetClipboardText())
+	} else if ctrl && shift && rl.IsKeyPressed(rl.KeyC) {
+		if s := t.TextoSeleccion(); s != "" {
+			rl.SetClipboardText(s)
+		}
+	} else if ctrl && !alt {
+		for k := rl.KeyA; k <= rl.KeyZ; k++ {
+			if pulsada(int32(k)) && !(shift && (k == rl.KeyV || k == rl.KeyC)) {
+				t.enviar(ultraviolet.KeyPressEvent{Code: rune('a' + (k - rl.KeyA)), Mod: ultraviolet.ModCtrl})
+			}
+		}
+	}
+	if shift && pulsada(rl.KeyPageUp) {
+		t.Desplazar(t.rows / 2)
+	} else if shift && pulsada(rl.KeyPageDown) {
+		t.Desplazar(-t.rows / 2)
+	} else {
+		for k, code := range teclasEspeciales {
+			if pulsada(k) {
+				if !t.viva.Load() && code == ultraviolet.KeyEnter {
+					if t.Aviso == "" { // el orquestador no se reabre a mano: lo trae vigilarOrquestador
+						t.Arrancar()
+					}
+					continue
+				}
+				var mod ultraviolet.KeyMod
+				if shift {
+					mod |= ultraviolet.ModShift
+				}
+				if ctrl {
+					mod |= ultraviolet.ModCtrl
+				}
+				if alt {
+					mod |= ultraviolet.ModAlt
+				}
+				t.enviar(ultraviolet.KeyPressEvent{Code: code, Mod: mod})
+			}
+		}
+	}
+
+}
+
+// ratonTerminales: el mouse sobre las consolas de areas: clic enfoca, rueda
+// desplaza, arrastrar selecciona y copia (o va al programa, si lo pidió).
+func (a *App) ratonTerminales(areas map[string]rl.Rectangle, mp rl.Vector2, rueda float32, shift bool) {
+	// ratón: si el programa pidió el mouse se lo mandamos (Shift lo saltea
+	// para seleccionar y copiar acá); si no, selección e historial propios.
+	for id, ar := range areas {
+		if !rl.CheckCollisionPointRec(mp, ar) {
+			continue
+		}
+		tt := a.terms[id]
+		cw, ch := tt.cw, tt.ch
+		if cw == 0 {
+			continue
+		}
+		cx, cy := int((mp.X-ar.X)/cw), int((mp.Y-ar.Y)/ch)
+		alPrograma := tt.raton.Load() && !shift && tt.desplaz == 0
+		if rueda != 0 {
+			if alPrograma {
+				b := ultraviolet.MouseWheelUp
+				if rueda < 0 {
+					b = ultraviolet.MouseWheelDown
+				}
+				for k := 0; k < int(math.Ceil(math.Abs(float64(rueda)))); k++ {
+					tt.Raton(ultraviolet.MouseWheelEvent{X: cx, Y: cy, Button: b})
+				}
+			} else {
+				tt.Desplazar(int(rueda * 3))
+			}
+		}
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+			a.enfocar(id)
+			a.arrastre = &struct {
+				id     string
+				x0, y0 int
+				prog   bool
+			}{id, cx, cy, alPrograma}
+			if alPrograma {
+				tt.Raton(ultraviolet.MouseClickEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+			} else {
+				tt.sel = nil
+				tt.sucia.Store(true)
+			}
+		}
+	}
+	if a.arrastre != nil {
+		tt := a.terms[a.arrastre.id]
+		ar := areas[a.arrastre.id]
+		suelto := rl.IsMouseButtonReleased(rl.MouseButtonLeft)
+		if tt.cw > 0 {
+			cx := clampI(int((mp.X-ar.X)/tt.cw), 0, tt.cols-1)
+			cy := clampI(int((mp.Y-ar.Y)/tt.ch), 0, tt.rows-1)
+			if a.arrastre.prog {
+				if d := rl.GetMouseDelta(); d.X != 0 || d.Y != 0 {
+					tt.Raton(ultraviolet.MouseMotionEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+				}
+				if suelto {
+					tt.Raton(ultraviolet.MouseReleaseEvent{X: cx, Y: cy, Button: ultraviolet.MouseLeft})
+				}
+			} else {
+				if cx != a.arrastre.x0 || cy != a.arrastre.y0 || tt.sel != nil {
+					tt.sel = &seleccion{a.arrastre.x0, a.arrastre.y0, cx, cy}
+					tt.sucia.Store(true)
+				}
+				if suelto {
+					if s := tt.TextoSeleccion(); s != "" {
+						rl.SetClipboardText(s)
+					}
+				}
+			}
+		}
+		if suelto {
+			a.arrastre = nil
+		}
+	}
+
 }

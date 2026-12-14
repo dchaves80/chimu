@@ -737,6 +737,9 @@ func cliente(args []string) int {
 		if len(args) > 1 && (args[1] == "measure" || args[1] == "medir" || args[1] == "compare" || args[1] == "comparar") {
 			return medirCLI(args[1:])
 		}
+		if len(args) > 1 && (args[1] == "variants" || args[1] == "variantes") {
+			return variantesCLI(args[2:])
+		}
 	}
 	c, err := net.DialTimeout("unix", rutaSocket(), 2*time.Second)
 	if err != nil {

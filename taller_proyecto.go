@@ -371,11 +371,12 @@ func (a *App) tallerModulo(m ModuloJME) {
 	}
 	a.talModulo = m.Dir
 	t.anotar(t.yo() + ": module → " + m.Nombre)
-	reg := t.registro
+	reg, inv := t.registro, t.invitados
 	a.cerrarTaller()
 	a.abrirTaller()
 	if a.tal != nil {
 		a.tal.registro = append(reg, a.tal.registro...)
+		a.tal.invitados = inv // los agentes siguen en el taller
 	}
 }
 

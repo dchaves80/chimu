@@ -497,7 +497,7 @@ func (a *App) leerLiga(anotar bool) {
 // guardarEnLiga: una perilla ligada que se tocó: se guarda en el archivo, solo esa clave.
 func (t *Taller) guardarEnLiga(k, v string) {
 	l := t.lg.liga
-	if l == nil {
+	if l == nil || t.noGuardar {
 		return
 	}
 	clave, ok := l.Params[k]

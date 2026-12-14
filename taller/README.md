@@ -79,8 +79,9 @@ Lo que quedó probado de paso:
 - [x] **Fotos a PNG:** `chimu taller photo foto.png`, el mismo cuadro que ve la persona (o el que vería, si no está mirando), con todo lo anterior ya hecho.
 - [x] **Medir sobre la foto** (sin Chimu abierto): `chimu taller measure foto.png [X Y W H]` (color medio en sRGB, L*, el píxel más brillante, cuánto está quemado) y `chimu taller compare a.png b.png [zona]` (ΔE de los colores medios, con su lectura: «no se nota» … «otro color», y cuántos píxeles cambian de forma visible).
 - Fotos en lote y a otro tamaño que el de la solapa.
-- Armar un `chimu elegir` con variantes para la bandeja y leer lo que eligió la persona.
-- **Invitar agentes** a la solapa (a1): a un lado sus consolas, las de siempre, y abajo el registro de quién hizo qué, como el acta de las reuniones.
+- [x] **Variantes a la bandeja** (2026-12-14): `chimu taller variants K V1 V2 V3` saca una foto por valor (con la cámara quieta, los valores a prueba: no tocan el JSON del juego), devuelve la perilla a como estaba y deja un `opciones.json` listo para `chimu elegir`, con el valor de ahora marcado CURRENT. Lo que la persona elige le vuelve al agente por `chimu elegir`, como siempre; la aplica con `chimu taller knob`. `knob … --try` prueba un valor sin guardarlo.
+- [x] **Invitar agentes a la solapa** (a1, 2026-12-14): `+ INVITE ▾` en el panel AGENTS, o `chimu taller invite ROL`. Su consola aparece a la derecha: **la misma sesión de siempre**, no una copia (es la misma terminal que en la pantalla de consolas). Clic en la consola: el teclado es suyo; clic en el resto del taller: vuelve al taller. Al invitarlo se le escribe en su consola que está en el taller y qué hay en pantalla. Cuando un agente hace `chimu taller show` («vamos al taller») entra solo. ✕ lo saca (su sesión sigue). El registro de abajo dice quién hizo qué.
+- Fotos en lote y a otro tamaño que el de la solapa.
 
 **Cuándo está:** un agente, solo por comando, cambia una perilla, saca dos fotos, mide la diferencia de color entre dos gemas y le manda a David un `chimu elegir` con tres variantes. Con la solapa abierta, David ve cada paso.
 

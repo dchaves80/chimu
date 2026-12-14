@@ -27,19 +27,23 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
 
   chimu taller [state] [--json]   what is open: project, material, model, light, knobs, errors
   chimu taller open               start the lab in the background (the person's screen does not change)
-  chimu taller show               show the lab to the person (switches their screen to it)
+  chimu taller show               show the lab to the person (switches their screen to it); your console joins it
+  chimu taller invite ROLE        put a role's console in the lab (it is told so) · leave [ROLE]: take it out
   chimu taller close              stop the lab's engine
 
   chimu taller modules            the project's jME modules · module NAME: open another one
   chimu taller materials          the module's materials · material M.j3md: put it on
   chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
-  chimu taller knob K [VALUE]     set a knob (no VALUE: back to its default). Colors as #rrggbb (sRGB)
+  chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
+                                  A knob bound to the game's JSON is saved there, unless --try
   chimu taller light studio|dark|lamp|torch|sun     bloom on|off     rotate on|off
   chimu taller camera YAW PITCH [DIST]              degrees and meters, around the model
   chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one)
   chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
   chimu taller photo FILE.png     what the lab shows right now (the same frame the person sees)
 
+  chimu taller variants K V1 V2 [V3…] [--dir DIR]   one photo per value of knob K (the knob goes back),
+                                  and an opciones.json ready for «chimu elegir» (run that in the background)
   chimu taller measure FILE.png [X Y W H]           mean color of a zone (fractions 0–1 or pixels)
   chimu taller compare A.png B.png [X Y W H]        ΔE between the zones' mean colors, and how many pixels changed
 
@@ -56,7 +60,7 @@ var talSubordenes = map[string]string{
 	"perilla": "perilla", "knob": "perilla", "param": "perilla", "perillas": "estado", "knobs": "estado",
 	"luz": "luz", "light": "luz", "bloom": "bloom", "girar": "girar", "rotate": "girar",
 	"camara": "camara", "camera": "camara", "ligar": "ligar", "bind": "ligar", "variante": "variante", "variant": "variante",
-	"foto": "foto", "photo": "foto",
+	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
 var talLucesCLI = map[string]string{"studio": "estudio", "estudio": "estudio", "dark": "oscuro", "oscuro": "oscuro", "lamp": "lampara",
@@ -172,6 +176,25 @@ func (a *App) ordenTaller(o orden) string {
 			a.abrirTaller()
 			t.anotar(actor + " showed the lab")
 		}
+		if a.terms[o.Quien] != nil { // «vamos al taller»: el que lo muestra queda en la solapa, con su consola
+			a.invitarAlTaller(o.Quien, false)
+		}
+	case "invitar":
+		id := strings.ToLower(arg)
+		for _, x := range a.orden {
+			if n, _ := a.nombreDe(x); strings.EqualFold(n, arg) {
+				id = x
+			}
+		}
+		if err := a.invitarAlTaller(id, true); err != nil {
+			return "error: " + err.Error()
+		}
+	case "sacar":
+		id := strings.ToLower(arg)
+		if arg == "" && o.Quien != "" {
+			id = o.Quien
+		}
+		a.sacarDelTaller(id)
 	case "modulo":
 		var m *ModuloJME
 		for i := range t.mods {
@@ -224,9 +247,22 @@ func (a *App) ordenTaller(o orden) string {
 		if p == nil {
 			return "error: the material has no knob «" + arg + "» (chimu taller state)"
 		}
-		v := strings.Join(args[2:], " ")
-		if len(args) < 3 {
+		var vs []string
+		probar := false
+		for _, x := range args[2:] {
+			if x == "--try" || x == "--probar" {
+				probar = true
+			} else {
+				vs = append(vs, x)
+			}
+		}
+		v := strings.Join(vs, " ")
+		if len(vs) == 0 {
 			v = p.Def
+		}
+		if probar { // a prueba: no se guarda en el JSON ligado
+			t.noGuardar = true
+			defer func() { t.noGuardar = false }()
 		}
 		if p.Tipo == "Vector4" && p.Texto == "Color" && strings.HasPrefix(v, "#") && len(v) == 7 {
 			v += "ff"
@@ -492,6 +528,9 @@ func (a *App) estadoTaller() string {
 		b.WriteString("\n")
 	} else if len(t.lg.prop) > 0 {
 		fmt.Fprintf(&b, "json: not bound; «chimu taller bind» would bind %d knobs to %s\n", len(t.lg.prop[0].Params), t.lg.prop[0].Archivo)
+	}
+	if len(t.invitados) > 0 {
+		fmt.Fprintf(&b, "agents in the lab: %s\n", invitadosTexto(a))
 	}
 	b.WriteString("knobs:\n")
 	for _, p := range t.per.lista {
