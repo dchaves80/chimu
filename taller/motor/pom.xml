@@ -10,8 +10,9 @@
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <!-- Etapa 0: fija. En la etapa 1, la del proyecto que se abre. -->
+    <!-- La del proyecto que se abre: motor.sh la pasa con -Djme.version=…; cada versión se arma en su carpeta. -->
     <jme.version>3.10.0-stable</jme.version>
+    <salida>${project.basedir}/target/jme-${jme.version}</salida>
   </properties>
 
   <dependencies>
@@ -24,6 +25,7 @@
   </dependencies>
 
   <build>
+    <directory>${salida}</directory>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

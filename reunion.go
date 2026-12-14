@@ -1048,6 +1048,9 @@ func (a *App) botonReunion(x, y float32) float32 {
 	} else if a.reu != nil {
 		s = "◉ IN MEETING"
 	}
+	if a.barraCorta {
+		s = strings.Replace(strings.Replace(s, "TEAM ", "", 1), "MEETING", "MEET", 1)
+	}
 	w := a.fUI.Medir(s) + 24
 	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}
 	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), b)

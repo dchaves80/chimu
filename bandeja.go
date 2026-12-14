@@ -735,6 +735,9 @@ func (a *App) botonBandeja(x, y float32) float32 {
 	s := "◆ INBOX"
 	if n > 0 {
 		s = fmt.Sprintf("◆ INBOX · %d", n)
+		if a.barraCorta {
+			s = fmt.Sprintf("◆ %d", n)
+		}
 	}
 	w := a.fUI.Medir(s) + 24
 	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}

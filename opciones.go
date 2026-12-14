@@ -153,6 +153,9 @@ func (a *App) cambiarOpciones(o Opciones) {
 
 func (a *App) botonOpciones(x, y float32) float32 {
 	s := "⚙ OPTIONS  ALT+O"
+	if a.barraCorta {
+		s = "⚙ ALT+O"
+	}
 	w := a.fUIc.Medir(s) + 24
 	r := rl.Rectangle{X: x - w, Y: y, Width: w, Height: 30}
 	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), r)

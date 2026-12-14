@@ -81,6 +81,11 @@ public final class Motor extends SimpleApplication {
     private Path shm;
     private int ancho = 960, alto = 540;
     private final List<Path> recursos = new ArrayList<>();
+    /** La carpeta del proyecto: hay juegos (Vein Diggers) que cargan assets desde ahí. Se registra después de los recursos. */
+    private Path raiz;
+    /** Carpetas sueltas (de la raíz) que hay que vigilar porque de ahí salió una textura en uso. */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Path> porVigilar = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    static Motor YO;
     private String material = "";
     private final Map<String, String> params = new LinkedHashMap<>();
     private String modelo = "cubo";
@@ -109,6 +114,7 @@ public final class Motor extends SimpleApplication {
                 case "--ancho" -> m.ancho = Integer.parseInt(args[++i]);
                 case "--alto" -> m.alto = Integer.parseInt(args[++i]);
                 case "--recursos" -> m.recursos.add(Path.of(args[++i]));
+                case "--raiz" -> m.raiz = Path.of(args[++i]);
                 case "--material" -> m.material = args[++i];
                 case "--modelo" -> m.modelo = args[++i];
                 case "--param" -> {
@@ -171,12 +177,13 @@ public final class Motor extends SimpleApplication {
     @Override
     public void simpleInitApp() {
         ASSETS = assetManager;
+        YO = this;
         setDisplayStatView(false);
         setDisplayFps(false);
         if (flyCam != null) flyCam.setEnabled(false);
         // los recursos del proyecto, leídos de donde están; el classpath (Common/… de jME) al final
         assetManager.unregisterLocator("/", ClasspathLocator.class);
-        for (Path r : recursos) assetManager.registerLocator(r.toString(), FileLocator.class);
+        for (Path r : carpetas()) assetManager.registerLocator(r.toString(), FileLocator.class);
         assetManager.registerLocator("/", ClasspathLocator.class);
 
         viewPort.setBackgroundColor(new ColorRGBA(0.012f, 0.012f, 0.02f, 1));
@@ -192,6 +199,7 @@ public final class Motor extends SimpleApplication {
         lectorDeOrdenes();
         vigilar();
         evento("listo", "ancho", ancho, "alto", alto, "shm", shm.toString(),
+                "jme", com.jme3.system.JmeVersion.FULL_NAME.replaceFirst("^jMonkeyEngine\\s*", ""),
                 "renderer", String.valueOf(renderer.getCaps().contains(com.jme3.renderer.Caps.OpenGLES30) ? "gles3" : "gl"));
     }
 
@@ -309,7 +317,7 @@ public final class Motor extends SimpleApplication {
     }
 
     private void fallo(Exception ex, String def) {
-        Map<String, Object> e = new LinkedHashMap<>(ErrorDeShader.de(ex, volcado, recursos));
+        Map<String, Object> e = new LinkedHashMap<>(ErrorDeShader.de(ex, volcado, carpetas()));
         e.put("material", def);
         e.put("msg", ex.getMessage() == null ? ex.toString() : ex.getMessage().trim());
         Object[] kv = new Object[e.size() * 2];
@@ -350,20 +358,41 @@ public final class Motor extends SimpleApplication {
         java.util.logging.Logger.getLogger("com.jme3.renderer.opengl.GLRenderer").addHandler(h);
     }
 
+    /** Donde se buscan los assets, en orden: las carpetas de recursos y la raíz del proyecto. */
+    List<Path> carpetas() {
+        List<Path> l = new ArrayList<>(recursos);
+        if (raiz != null) l.add(raiz);
+        return l;
+    }
+
+    /** Una textura cargada desde la raíz (no desde los recursos): se vigila su carpeta, sin bajar a las de adentro. */
+    static void usada(String asset) {
+        Motor m = YO;
+        if (m == null || m.raiz == null || asset == null || asset.isEmpty()) return;
+        for (Path r : m.recursos) if (Files.exists(r.resolve(asset))) return;
+        Path p = m.raiz.resolve(asset);
+        if (Files.exists(p)) m.porVigilar.add(p.getParent());
+    }
+
     /** Vigila las carpetas de recursos: al guardar un shader, un .j3md o una textura, se recarga el material. */
     private void vigilar() {
-        if (recursos.isEmpty()) return;
         Thread t = new Thread(() -> {
             try (var ws = java.nio.file.FileSystems.getDefault().newWatchService()) {
                 Map<java.nio.file.WatchKey, Path> dirs = new java.util.HashMap<>();
+                java.util.Set<Path> sueltas = new java.util.HashSet<>();
                 for (Path r : recursos) registrar(ws, r, dirs);
                 while (true) {
-                    var k = ws.take();
+                    for (Path d; (d = porVigilar.poll()) != null; )
+                        if (sueltas.add(d) && !dirs.containsValue(d))
+                            dirs.put(d.register(ws, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
+                                    java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY, java.nio.file.StandardWatchEventKinds.ENTRY_DELETE), d);
+                    var k = ws.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (k == null) continue;
                     Path dir = dirs.get(k);
                     for (var ev : k.pollEvents()) {
                         if (!(ev.context() instanceof Path nombre) || dir == null) continue;
                         Path p = dir.resolve(nombre);
-                        if (ev.kind() == java.nio.file.StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(p)) {
+                        if (ev.kind() == java.nio.file.StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(p) && !sueltas.contains(dir)) {
                             registrar(ws, p, dirs);
                             continue;
                         }
@@ -393,7 +422,7 @@ public final class Motor extends SimpleApplication {
     }
 
     private String relativo(Path p) {
-        for (Path r : recursos) if (p.startsWith(r)) return r.relativize(p).toString().replace('\\', '/');
+        for (Path r : carpetas()) if (p.startsWith(r)) return r.relativize(p).toString().replace('\\', '/');
         return p.toString();
     }
 
@@ -564,7 +593,7 @@ public final class Motor extends SimpleApplication {
             case Vector4 -> m.setColor(k, color(v));
             case Vector3 -> { float[] f = flotantes(v, 3); m.setVector3(k, new Vector3f(f[0], f[1], f[2])); }
             case Vector2 -> { float[] f = flotantes(v, 2); m.setVector2(k, new Vector2f(f[0], f[1])); }
-            case Texture2D -> m.setTexture(k, ASSETS.loadTexture(v));
+            case Texture2D -> { m.setTexture(k, ASSETS.loadTexture(v)); usada(v); }
             default -> throw new IllegalArgumentException("todavía no sé poner una perilla de tipo " + t + " («" + k + "»)");
         }
     }

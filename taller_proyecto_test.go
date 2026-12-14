@@ -1,0 +1,67 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func escribir(t *testing.T, p, s string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModulosJME(t *testing.T) {
+	d := t.TempDir()
+	// Maven con la versión en una propiedad del pom de arriba
+	escribir(t, filepath.Join(d, "pom.xml"), `<project><properties><jme.ver>3.8.1-stable</jme.ver></properties></project>`)
+	escribir(t, filepath.Join(d, "juego/pom.xml"), `<project><dependencies><dependency><groupId>org.jmonkeyengine</groupId>
+	  <artifactId>jme3-core</artifactId>
+	  <version>${jme.ver}</version></dependency></dependencies></project>`)
+	escribir(t, filepath.Join(d, "juego/src/main/resources/MatDefs/A.j3md"), "MaterialDef A {}")
+	// Gradle con variable en gradle.properties y assets/
+	escribir(t, filepath.Join(d, "otro/build.gradle"), `dependencies { implementation "org.jmonkeyengine:jme3-core:$jmeVersion" }`)
+	escribir(t, filepath.Join(d, "otro/gradle.properties"), "jmeVersion=3.6.1-stable\n")
+	escribir(t, filepath.Join(d, "otro/assets/Materials/B.j3md"), "MaterialDef B {}")
+	// sin jME: no cuenta; target/: se saltea
+	escribir(t, filepath.Join(d, "web/pom.xml"), `<project></project>`)
+	escribir(t, filepath.Join(d, "juego/target/pom.xml"), `<project>jme3-core</project>`)
+
+	ms := modulosJME(d)
+	if len(ms) != 2 {
+		t.Fatalf("módulos: %+v", ms)
+	}
+	por := map[string]ModuloJME{}
+	for _, m := range ms {
+		por[m.Nombre] = m
+	}
+	if m := por["juego"]; m.Build != "Maven" || m.Version != "3.8.1-stable" || len(m.Mats) != 1 || m.Mats[0] != "MatDefs/A.j3md" {
+		t.Errorf("juego: %+v", m)
+	}
+	if m := por["otro"]; m.Build != "Gradle" || m.Version != "3.6.1-stable" || len(m.Mats) != 1 || m.Mats[0] != "Materials/B.j3md" {
+		t.Errorf("otro: %+v", m)
+	}
+}
+
+func TestVersionGradleCatalogo(t *testing.T) {
+	d := t.TempDir()
+	escribir(t, filepath.Join(d, "gradle/libs.versions.toml"), "[versions]\njme3 = \"3.7.0-stable\"\n")
+	if v := versionGradle(d, d, `implementation libs.jme3.core // jme3`); v != "3.7.0-stable" {
+		t.Errorf("versión: %q", v)
+	}
+}
+
+func TestImagenesDe(t *testing.T) {
+	d := t.TempDir()
+	escribir(t, filepath.Join(d, "juego/src/main/resources/Textures/a.png"), "x")
+	escribir(t, filepath.Join(d, "arte/b.png"), "x")
+	escribir(t, filepath.Join(d, "arte/notas.txt"), "x")
+	m := ModuloJME{Dir: filepath.Join(d, "juego"), Build: "Maven", Recursos: []string{filepath.Join(d, "juego/src/main/resources")}}
+	got := imagenesDe(m, d)
+	if len(got) != 2 || got[0] != "Textures/a.png" || got[1] != "arte/b.png" {
+		t.Errorf("imágenes: %v", got)
+	}
+}

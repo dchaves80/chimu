@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -48,6 +47,8 @@ var talMuestras = map[string]map[string]string{
 
 const talLighting = "Common/MatDefs/Light/Lighting.j3md"
 
+var talLanzados int // cada motor, su propia memoria compartida
+
 type Taller struct {
 	cmd      *exec.Cmd
 	in       io.WriteCloser
@@ -56,8 +57,14 @@ type Taller struct {
 	eventos  chan map[string]any
 	estado   string // arrancando · listo · error · terminado
 	msg      string
-	recursos string
-	mats     []string // .j3md del proyecto, más Lighting de jME
+	mods     []ModuloJME // los módulos jME del proyecto
+	mod      ModuloJME   // el que está abierto
+	raiz     string      // la carpeta del proyecto (el motor también carga desde ahí)
+	jme      string      // la versión de jME con la que corre el motor
+	mats     []string    // .j3md del módulo, más Lighting de jME
+	modPop   bool        // la lista de módulos, abierta
+	modX     float32
+	modY     float32
 	material string
 	pedido   string // el material que se pidió último (si no compila, el motor muestra otro)
 	codigo   string // la línea de código del último error de shader
@@ -108,47 +115,8 @@ func motorTaller() string {
 	return ""
 }
 
-// recursosJME: la carpeta de recursos jME del proyecto (etapa 0: la
-// src/main/resources con MatDefs que se tocó último; en la etapa 1 se lee del
-// pom.xml o del build.gradle).
-func recursosJME(proy string) string {
-	if r := os.Getenv("CHIMU_TALLER_RECURSOS"); r != "" { // para probar con un proyecto sin jME
-		return r
-	}
-	mejor, cuando := "", time.Time{}
-	raiz := strings.Count(filepath.Clean(proy), string(filepath.Separator))
-	filepath.WalkDir(proy, func(p string, d os.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return nil
-		}
-		n := d.Name()
-		if p != proy && (strings.HasPrefix(n, ".") || n == "target" || n == "build" || n == "node_modules") {
-			return filepath.SkipDir
-		}
-		if strings.Count(p, string(filepath.Separator))-raiz > 6 {
-			return filepath.SkipDir
-		}
-		if n == "MatDefs" && strings.HasSuffix(filepath.Dir(p), filepath.Join("src", "main", "resources")) {
-			if st, err := os.Stat(p); err == nil && st.ModTime().After(cuando) {
-				mejor, cuando = filepath.Dir(p), st.ModTime()
-			}
-			return filepath.SkipDir
-		}
-		return nil
-	})
-	return mejor
-}
-
-func materialesDe(rec string) []string {
-	var ms []string
-	if rec != "" {
-		ls, _ := filepath.Glob(filepath.Join(rec, "MatDefs", "*.j3md"))
-		for _, l := range ls {
-			ms = append(ms, "MatDefs/"+filepath.Base(l))
-		}
-		sort.Strings(ms)
-	}
-	return append(ms, talLighting)
+func materialesDe(m ModuloJME) []string {
+	return append(append([]string{}, m.Mats...), talLighting)
 }
 
 func nombreMaterial(m string) string {
@@ -173,23 +141,48 @@ func (a *App) abrirTaller() {
 	}
 	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, eventos: make(chan map[string]any, 256), desde: time.Now()}
 	a.tal = t
-	t.recursos = recursosJME(a.proy)
-	t.mats = materialesDe(t.recursos)
+	t.raiz = a.proy
+	if p := os.Getenv("CHIMU_TALLER_PROYECTO"); p != "" { // para probar con otro proyecto sin abrir su equipo
+		t.raiz = p
+	}
+	t.mods = modulosJME(t.raiz)
+	for _, m := range t.mods {
+		if m.Dir == a.talModulo { // el que eligió la última vez
+			t.mod = m
+		}
+	}
+	if t.mod.Dir == "" && len(t.mods) > 0 {
+		t.mod = t.mods[0]
+	}
+	t.mats = materialesDe(t.mod)
 	t.material = talLighting
 	defer func() { t.pedido = t.material }()
-	if t.recursos != "" && fileExists(filepath.Join(t.recursos, "MatDefs", "Gema.j3md")) {
-		t.material = "MatDefs/Gema.j3md"
+	if len(t.mod.Mats) > 0 {
+		t.material = t.mod.Mats[0]
+		for _, mt := range t.mod.Mats {
+			if mt == "MatDefs/Gema.j3md" {
+				t.material = mt
+			}
+		}
+	}
+	t.jme = t.mod.Version
+	if t.jme == "" {
+		t.jme = talJMEPorDefecto
 	}
 	sh := motorTaller()
 	if sh == "" {
 		t.estado, t.msg = "error", "engine not found: taller/motor/motor.sh should be next to the chimu binary"
 		return
 	}
-	t.shm = fmt.Sprintf("/dev/shm/chimu-taller-%d", os.Getpid())
+	talLanzados++
+	t.shm = fmt.Sprintf("/dev/shm/chimu-taller-%d-%d", os.Getpid(), talLanzados)
 	t.pedW, t.pedH = 960, 600
 	args := []string{"--shm", t.shm, "--ancho", fmt.Sprint(t.pedW), "--alto", fmt.Sprint(t.pedH), "--modelo", t.modelo}
-	if t.recursos != "" {
-		args = append(args, "--recursos", t.recursos)
+	for _, r := range t.mod.Recursos {
+		args = append(args, "--recursos", r)
+	}
+	if t.mod.Build != "" {
+		args = append(args, "--raiz", t.raiz)
 	}
 	if t.material != talLighting {
 		args = append(args, "--material", t.material)
@@ -199,6 +192,7 @@ func (a *App) abrirTaller() {
 	}
 	cmd := exec.Command(sh, args...)
 	cmd.Dir = a.proy
+	cmd.Env = append(os.Environ(), "CHIMU_JME="+t.jme)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, err1 := cmd.StdinPipe()
 	out, err2 := cmd.StdoutPipe()
@@ -213,10 +207,17 @@ func (a *App) abrirTaller() {
 	}
 	t.cmd, t.in = cmd, in
 	t.anotar("you opened the lab · " + nombreMaterial(t.material) + " on " + talNombreModelo[t.modelo])
-	if t.recursos != "" {
-		t.anotar("project resources: " + t.recursos)
-	} else {
-		t.anotar("no jME resources found in this project: jME's own Lighting material")
+	switch {
+	case t.mod.Dir == "":
+		t.anotar("no jME module found in this project: jME's own Lighting material")
+	case t.mod.Build == "":
+		t.anotar("resources: " + t.mod.Dir)
+	default:
+		v := t.mod.Version
+		if v == "" {
+			v = "not found in the build, using " + talJMEPorDefecto
+		}
+		t.anotar(fmt.Sprintf("project: %s (%s) · jME %s · %s", t.mod.Nombre, t.mod.Build, v, cuantos(len(t.mod.Mats), "material", "materials")))
 	}
 	go func() {
 		sc := bufio.NewScanner(out)
@@ -347,7 +348,10 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			return
 		}
 		t.mem, t.estado, t.renderer = m, "listo", s("renderer")
-		t.anotar(fmt.Sprintf("engine ready (%s, %s) in %.1f s", strings.ToUpper(t.renderer), "jME 3.10", time.Since(t.desde).Seconds()))
+		if v := s("jme"); v != "" {
+			t.jme = v
+		}
+		t.anotar(fmt.Sprintf("engine ready (%s, jME %s) in %.1f s", strings.ToUpper(t.renderer), t.jme, time.Since(t.desde).Seconds()))
 		if !a.vistaTal {
 			t.enviar(map[string]any{"cmd": "pausa", "si": true})
 		}
@@ -470,6 +474,9 @@ func (t *Taller) leerCuadro() {
 
 func (a *App) botonTaller(x, y float32) float32 {
 	s := "⬡ SHADER LAB"
+	if a.barraCorta {
+		s = "⬡ LAB"
+	}
 	col := rl.Color{0xb0, 0x6c, 0xff, 255}
 	w := a.fUI.Medir(s) + 24
 	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}
@@ -572,6 +579,9 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	m := float32(14)
 	izqW := float32(400)
 	derW := float32(260)
+	if W < 1400 { // angosta: sin el panel de agentes (llega en la etapa 2) y la izquierda más chica
+		izqW, derW = float32(math.Max(300, math.Min(400, float64(W)*0.36))), 0
+	}
 	regH := float32(170)
 	cuerpoY := top + m
 	cuerpoH := H - pie - top - 2*m
@@ -579,12 +589,20 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	acento := rl.Color{0xb0, 0x6c, 0xff, 255}
 
 	a.antesDelPanel()
+	a.antesDeModulos()
+	defer a.dibujarModulos()
 	defer a.dibujarSelector() // encima de todo
 
 	// ---- izquierda: material, modelo y perillas
 	in := panel(a.fUI, m, cuerpoY, izqW, cuerpoH, "MATERIAL", acento, a.t)
 	y := in.Y + 4
 	if t != nil {
+		// el módulo del proyecto (clic: elegir otro)
+		if a.chipTaller(in.X, y, in.Width, t.textoModulo()+"  ▾", t.modPop, cianNeon) && len(t.mods) > 1 {
+			t.modPop = !t.modPop
+			t.modX, t.modY = in.X+in.Width+20, y
+		}
+		y += 40
 		// los materiales, en dos columnas
 		cw := (in.Width - 8) / 2
 		for i, mt := range t.mats {
@@ -618,14 +636,19 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	// ---- centro: la vista
 	vx := m + izqW + m
 	vw := W - vx - m - derW - m
+	if derW == 0 {
+		vw = W - vx - m
+	}
 	vin := panel(a.fUI, vx, cuerpoY, vw, vistaH, "VIEW // "+a.tituloVista(), acento, a.t)
 	a.vistaTaller(vin)
 
 	// ---- derecha: los agentes (etapa 2)
-	dx := vx + vw + m
-	din := panel(a.fUI, dx, cuerpoY, derW, vistaH, "AGENTS", cianNeon, a.t)
-	for i, l := range acomodar(a.fUIc, "Invited agents will work here with their own session, and everyone sees everything everyone does. Coming in stage 2.", din.Width) {
-		a.fUIc.Texto(l, din.X, din.Y+4+float32(i)*22, tenue)
+	if derW > 0 {
+		dx := vx + vw + m
+		din := panel(a.fUI, dx, cuerpoY, derW, vistaH, "AGENTS", cianNeon, a.t)
+		for i, l := range acomodar(a.fUIc, "Invited agents will work here with their own session, and everyone sees everything everyone does. Coming in stage 2.", din.Width) {
+			a.fUIc.Texto(l, din.X, din.Y+4+float32(i)*22, tenue)
+		}
 	}
 
 	// ---- abajo: el registro
@@ -757,4 +780,11 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 			t.arrastre = &p
 		}
 	}
+}
+
+func cuantos(n int, uno, varios string) string {
+	if n == 1 {
+		return "1 " + uno
+	}
+	return fmt.Sprintf("%d %s", n, varios)
 }

@@ -80,8 +80,10 @@ type App struct {
 	clicTomado bool
 	fotoPend   string // diagnóstico: `chimu diag foto X.png` guarda el próximo cuadro
 	// el taller (⬡ SHADER LAB): el editor de shaders (taller.go)
-	tal      *Taller
-	vistaTal bool
+	tal        *Taller
+	vistaTal   bool
+	talModulo  string // el módulo jME que se eligió en el taller
+	barraCorta bool   // la barra de arriba, en corto (ventana angosta)
 }
 
 func valor(args []string, flag string) string {
@@ -367,18 +369,25 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 	rl.DrawRectangle(0, int32(h-2), int32(W), 2, rojoNeon)
 	rl.DrawRectangleGradientH(0, int32(h-2), int32(W/2), 2, cianNeon, rojoNeon)
 	x := float32(18)
+	a.barraCorta = W < 1280 // ventana angosta (p. ej. media pantalla): todo en corto
+	logo := "◢◤ CHIMU チーム"
+	if a.barraCorta {
+		logo = "◢◤ CHIMU"
+	}
 	// logo con glitch
 	g := float32(0)
 	if math.Mod(float64(a.t), 4.2) < 0.12 {
 		g = 3
 	}
-	a.fTit.Texto("◢◤ CHIMU チーム", x+g, 13, rl.Color{0, 240, 255, 160})
-	x += a.fTit.Texto("◢◤ CHIMU チーム", x, 13, rojoNeon) + 18
+	a.fTit.Texto(logo, x+g, 13, rl.Color{0, 240, 255, 160})
+	x += a.fTit.Texto(logo, x, 13, rojoNeon) + 18
 	if a.casa {
 		a.fUI.Texto("//  HOME", x, 19, textoUI)
 	} else {
 		x += a.botonCasa(x, 11) + 16
-		x += a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI) + 24
+		if !a.barraCorta {
+			x += a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI) + 24
+		}
 		x += a.botonReunion(x, 11) + 12
 		x += a.botonBandeja(x, 11) + 12
 		x += a.botonTaller(x, 11) + 24
@@ -394,12 +403,14 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 		}
 	}
 	s := fmt.Sprintf("%d ONLINE  ·  %d WORKING", linea, trab)
-	cx := float32(math.Max(float64(W/2-a.fUI.Medir(s)/2), float64(x))) // sin pisar los botones
-	a.fUI.Texto(s, cx, 19, cianNeon)
 	hora := time.Now().Format("15:04:05")
 	hx := W - a.fTit.Medir(hora) - 20
 	a.fTit.Texto(hora, hx, 13, textoUI)
-	a.botonOpciones(hx-24, 11)
+	ox := hx - 24 - a.botonOpciones(hx-24, 11)
+	cx := float32(math.Max(float64(W/2-a.fUI.Medir(s)/2), float64(x))) // sin pisar los botones
+	if cx+a.fUI.Medir(s) < ox-16 {
+		a.fUI.Texto(s, cx, 19, cianNeon)
+	}
 }
 
 func (a *App) pie(W, H, h float32, git []string) {

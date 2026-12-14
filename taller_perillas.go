@@ -17,10 +17,7 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"math"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -34,26 +31,27 @@ type Perilla struct {
 
 // estado de la edición de perillas (en el Taller)
 type edicionPerillas struct {
-	lista    []*Perilla
-	desp     float32 // scroll del panel
-	alto     float32 // alto del contenido (para el scroll)
-	editK    string  // perilla que se está escribiendo
-	editBuf  string
-	arrK     string // perilla que se está arrastrando
-	arrComp  int
-	arrX0    float32
-	arrV0    float64
-	arrMovio bool
-	popK     string // perilla con el selector abierto (color o textura)
-	popX     float32
-	popY     float32
-	popHSV   rl.Vector3
-	popA     uint8
-	popArr   int      // 1: arrastrando en el cuadro de saturación y brillo · 2: en el tono
-	popDesp  float32  // scroll de la lista de texturas
-	texturas []string // imágenes de los recursos del proyecto
-	antes    map[string]string
-	bloqueo  bool // este cuadro el clic es del selector
+	lista     []*Perilla
+	desp      float32 // scroll del panel
+	alto      float32 // alto del contenido (para el scroll)
+	editK     string  // perilla que se está escribiendo
+	editBuf   string
+	arrK      string // perilla que se está arrastrando
+	arrComp   int
+	arrX0     float32
+	arrV0     float64
+	arrMovio  bool
+	popK      string // perilla con el selector abierto (color o textura)
+	popX      float32
+	popY      float32
+	popHSV    rl.Vector3
+	popA      uint8
+	popArr    int      // 1: arrastrando en el cuadro de saturación y brillo · 2: en el tono
+	popDesp   float32  // scroll de la lista de texturas
+	texturas  []string // imágenes de los recursos del proyecto (y de su raíz)
+	popFiltro string   // lo que se escribió para achicar la lista de texturas
+	antes     map[string]string
+	bloqueo   bool // este cuadro el clic es del selector
 }
 
 func (t *Taller) perilla(k string) *Perilla {
@@ -179,31 +177,6 @@ func hexAColor(h string) (rl.Color, bool) {
 
 func colorAHex(c rl.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
-}
-
-// texturasDe: las imágenes que hay en los recursos del proyecto, con su ruta de asset.
-func texturasDe(rec string) []string {
-	if rec == "" {
-		return nil
-	}
-	var out []string
-	filepath.WalkDir(rec, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && p != rec {
-			return filepath.SkipDir
-		}
-		switch strings.ToLower(filepath.Ext(p)) {
-		case ".png", ".jpg", ".jpeg", ".tga", ".dds", ".ktx", ".hdr", ".bmp":
-			if r, err := filepath.Rel(rec, p); err == nil {
-				out = append(out, filepath.ToSlash(r))
-			}
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
 }
 
 // ---------- mandar ----------
@@ -520,9 +493,9 @@ func (a *App) cajaTextura(p *Perilla, r rl.Rectangle, clic bool) {
 		}
 		a.cerrarSelector()
 		if e.texturas == nil {
-			e.texturas = texturasDe(a.tal.recursos)
+			e.texturas = imagenesDe(a.tal.mod, a.tal.raiz)
 		}
-		e.popK, e.popX, e.popY, e.popDesp = p.K, r.X+r.Width+20, r.Y-10, 0
+		e.popK, e.popX, e.popY, e.popDesp, e.popFiltro = p.K, r.X+r.Width+20, r.Y-10, 0, ""
 		e.antes[p.K] = p.V
 	}
 }
@@ -587,7 +560,13 @@ func (a *App) dibujarSelector() {
 	a.fUIc.Texto(p.K, r.X+14, r.Y+8, acento)
 	mouse := rl.GetMousePosition()
 	if p.Tipo == "Texture2D" {
-		lista := append([]string{""}, e.texturas...)
+		lista := append([]string{""}, filtrar(e.texturas, e.popFiltro)...)
+		f := "type to filter"
+		if e.popFiltro != "" {
+			f = "filter: " + e.popFiltro + "_"
+		}
+		f += fmt.Sprintf(" · %d", len(lista)-1)
+		a.fUIc.Texto(recortar(a.fUIc, f, r.Width-a.fUIc.Medir(p.K)-44), r.X+r.Width-14-a.fUIc.Medir(recortar(a.fUIc, f, r.Width-a.fUIc.Medir(p.K)-44)), r.Y+8, tenue)
 		area := rl.Rectangle{X: r.X + 10, Y: r.Y + 36, Width: r.Width - 20, Height: r.Height - 46}
 		if rl.CheckCollisionPointRec(mouse, area) {
 			if w := rl.GetMouseWheelMove(); w != 0 {
@@ -620,7 +599,9 @@ func (a *App) dibujarSelector() {
 		}
 		rl.EndScissorMode()
 		if len(e.texturas) == 0 {
-			a.fUIc.Texto("No images in the project's resources.", area.X+6, area.Y+34, tenue)
+			a.fUIc.Texto("No images in the project.", area.X+6, area.Y+34, tenue)
+		} else if len(lista) == 1 {
+			a.fUIc.Texto("No image matches the filter.", area.X+6, area.Y+34, tenue)
 		}
 		return
 	}
@@ -688,8 +669,23 @@ func (a *App) teclearPerilla() bool {
 	}
 	e := &t.per
 	if e.editK == "" {
-		if e.popK != "" && rl.IsKeyPressed(rl.KeyEscape) {
+		if e.popK == "" {
+			return false
+		}
+		if rl.IsKeyPressed(rl.KeyEscape) {
 			a.cerrarSelector()
+			return true
+		}
+		if p := t.perilla(e.popK); p != nil && p.Tipo == "Texture2D" { // escribir achica la lista
+			for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() {
+				e.popFiltro += string(rune(c))
+				e.popDesp = 0
+			}
+			if (rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace)) && e.popFiltro != "" {
+				r := []rune(e.popFiltro)
+				e.popFiltro = string(r[:len(r)-1])
+				e.popDesp = 0
+			}
 			return true
 		}
 		return false
@@ -727,4 +723,24 @@ func (a *App) teclearPerilla() bool {
 		}
 	}
 	return true
+}
+
+// filtrar: las que contienen todas las palabras del filtro (sin mayúsculas).
+func filtrar(l []string, filtro string) []string {
+	ps := strings.Fields(strings.ToLower(filtro))
+	if len(ps) == 0 {
+		return l
+	}
+	var out []string
+fuera:
+	for _, x := range l {
+		lx := strings.ToLower(x)
+		for _, p := range ps {
+			if !strings.Contains(lx, p) {
+				continue fuera
+			}
+		}
+		out = append(out, x)
+	}
+	return out
 }

@@ -171,7 +171,7 @@ func (a *App) diag(args []string) string {
 	case "parar":
 		a.pararSonido()
 		return "ok"
-	case "taller": // diag taller [modelo X | material M.j3md | girar si|no]: la solapa del taller
+	case "taller": // diag taller [modelo X | material M.j3md | girar si|no | …]: la solapa del taller
 		if len(args) == 1 {
 			a.alternarTaller()
 			return fmt.Sprintf("lab view: %v", a.vistaTal)
@@ -204,12 +204,25 @@ func (a *App) diag(args []string) string {
 					a.tal.per.popHSV, a.tal.per.popA = rl.ColorToHSV(rl.Color{R: c.R, G: c.G, B: c.B, A: 255}), c.A
 				}
 				if a.tal.per.texturas == nil {
-					a.tal.per.texturas = texturasDe(a.tal.recursos)
+					a.tal.per.texturas = imagenesDe(a.tal.mod, a.tal.raiz)
 				}
 				a.tal.per.antes[p.K] = p.V
+				a.tal.per.popFiltro = strings.Join(args[3:], " ") // diag taller selector K [filtro]
 			}
+		case "modulo": // diag taller modulo NOMBRE|lista: abre otro módulo del proyecto
+			if args[2] == "lista" {
+				a.tal.modPop, a.tal.modX, a.tal.modY = true, 440, 120
+				return "ok"
+			}
+			for _, m := range a.tal.mods {
+				if m.Nombre == args[2] {
+					a.tallerModulo(m)
+					return "ok"
+				}
+			}
+			return "error: no module " + args[2]
 		default:
-			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K"
+			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K [filtro] | modulo NOMBRE|lista"
 		}
 		return "ok"
 	case "scroll":
