@@ -157,6 +157,11 @@ func sistemaCasa(base string) string {
 		"`equipo/<id>.md` para cada rol y `equipo/orquestador.md`, con un encabezado (es la memoria de cada uno); y los archivos de pedidos y de "+
 		"bitácora si no existen.\n"+
 		"4. Corré `chimu abrir <ruta>`.\n\n"+
+		"**Un equipo puede ser solo el orquestador.** `\"roles\": []` es válido y Chimu lo abre igual: el orquestador trabaja solo con {persona} y los "+
+		"roles se suman después, desde el proyecto, cuando {persona} los pida (`chimu sumar`). Si {persona} dice algo como «solo un orquestador» o "+
+		"«lo armo de a poco», no propongas roles ni compruebes nada: estudiá la carpeta (si tiene algo), escribí el `chimu.json` con `roles` vacío, "+
+		"el `CLAUDE.md` con «El equipo (Chimu)», `equipo/orquestador.md`, los pedidos y la bitácora (con la sección del orquestador), y abrilo. "+
+		"Todo lo que necesitás para la inducción está acá: no leas el código de Chimu ni corras `--help`.\n\n"+
 		"Si el listado está vacío, o {persona} quiere algo nuevo, ofrecé crear la carpeta de un proyecto nuevo en la base (y hacerle la "+
 		"inducción) o trabajar con la ruta de una carpeta que ya tenga en otro lado: al abrirla queda agregada al listado.\n\n"+
 		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a {persona}, y no hagas commits salvo que te lo pida.\n\n"+

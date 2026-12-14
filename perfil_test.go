@@ -43,3 +43,20 @@ func TestProyectosDeOtroLado(t *testing.T) {
 		t.Fatalf("listado: %+v", ps)
 	}
 }
+
+// Un equipo solo con el orquestador (roles vacío): se lee y el Manager sabe que vale.
+func TestEquipoSoloOrquestador(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(d+"/.claude", 0o755)
+	os.WriteFile(d+"/.claude/chimu.json", []byte(`{"id":"solo","titulo":"Solo","roles":[]}`), 0o644)
+	c, err := leerConfig(d)
+	if err != nil || len(c.Roles) != 0 || c.Titulo != "Solo" {
+		t.Fatalf("config %+v, err %v", c, err)
+	}
+	if s := sistemaOrqProyecto(d, c, "solo-orquestador"); !strings.Contains(s, "todavía ninguno") {
+		t.Error("the orchestrator should be told there are no roles yet")
+	}
+	if !strings.Contains(sistemaCasa("/x"), "Un equipo puede ser solo el orquestador") {
+		t.Error("the Manager must know a team can be only the orchestrator")
+	}
+}
