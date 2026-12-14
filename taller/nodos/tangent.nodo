@@ -1,0 +1,8 @@
+name: Tangent
+about: The direction along the U of the texture, in the world, and its side (−1 where the texture goes mirrored). The model needs tangents.
+group: Inputs
+out vec3 tangent
+out float side
+code
+tangent = normalize(wTangent.xyz);
+side = wTangent.w;

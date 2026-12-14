@@ -1,0 +1,12 @@
+name: World
+about: The height in meters (the world's Y) and how much the surface looks up: 1 a floor, 0 a wall, −1 a ceiling. Ready to use as masks (moss on top, damp at the bottom).
+group: Inputs
+out float height
+out float up
+out vec3 position
+out vec3 normal
+code
+height = POSITION.y;
+up = NORMAL.y;
+position = POSITION;
+normal = NORMAL;

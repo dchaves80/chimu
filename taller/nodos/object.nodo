@@ -1,0 +1,8 @@
+name: Object
+about: Where we are and where the surface looks, in the model's own space (they don't change when the model moves or turns).
+group: Inputs
+out vec3 position
+out vec3 normal
+code
+position = chimuLPos;
+normal = normalize(chimuLNormal);

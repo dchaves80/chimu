@@ -1,0 +1,10 @@
+name: Camera
+about: The distance to the camera in meters (dist), where we are on the screen (0 to 1), and the face: 1 the front, 0 the back.
+group: Inputs
+out float dist
+out vec2 screen
+out float front
+code
+dist = length(g_CameraPosition - wPosition);
+screen = gl_FragCoord.xy / g_Resolution.xy;
+front = gl_FrontFacing ? 1.0 : 0.0;

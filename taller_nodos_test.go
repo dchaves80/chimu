@@ -90,10 +90,10 @@ func TestGenerarErrores(t *testing.T) {
 	if _, err := generar(g, tipos); err == nil || !strings.Contains(err.Error(), "Tinte") {
 		t.Errorf("two knobs with one name: %v", err)
 	}
-	g = grafoGema()
-	g.Cables[0].De = "n1.nada"
-	if _, err := generar(g, tipos); err == nil {
-		t.Error("a wire from an output that does not exist")
+	g = grafoGema() // un cable a un enchufe que ya no existe (el nodo cambió): no frena el grafo, se avisa
+	g.Cables[0].De = g.Cables[0].De + "_nada"
+	if gen, err := generar(g, tipos); err != nil || len(gen.Avisos) != 1 || !strings.Contains(gen.Avisos[0], "no longer exists") {
+		t.Errorf("a wire from an output that does not exist: %v %v", err, gen)
 	}
 }
 
@@ -132,8 +132,8 @@ func TestGenerarMini(t *testing.T) {
 		"uniform float m_Ver;",
 		"MaterialDef GemaNodos_Mini {",
 		"Float Ver : 0",
-		"FragmentShader GLSL150 GLSL100 : Shaders/GemaNodos_Mini.frag",
-		"VertexShader GLSL150 GLSL100 : Shaders/GemaNodos.vert",
+		"FragmentShader GLSL300 GLSL150 GLSL100 : Shaders/GemaNodos_Mini.frag",
+		"VertexShader GLSL300 GLSL150 GLSL100 : Shaders/GemaNodos.vert",
 		"gl_FragColor = vec4(chimuVer, 1.0);",
 	} {
 		if !strings.Contains(gen.Frag+gen.J3md, want) {
@@ -145,5 +145,62 @@ func TestGenerarMini(t *testing.T) {
 	}
 	if !strings.Contains(gen.Frag, "chimuVer = vec3(n2_result);") { // un float se ve gris
 		t.Error("a float should show as grey:\n" + gen.Frag)
+	}
+}
+
+func TestSuperficieYDatosDeMalla(t *testing.T) {
+	tipos, errs := tiposDeNodo("")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, id := range []string{"surface", "normalmap", "tangent", "vertexcolor", "uv2", "object", "camera", "world"} {
+		if tipos[id] == nil {
+			t.Fatalf("no node %s", id)
+		}
+	}
+	g := &Grafo{Nombre: "Lit", Nodos: []NodoGrafo{
+		{ID: "n1", Tipo: "surface"}, {ID: "n2", Tipo: "texture", Perilla: "Base"},
+		{ID: "n3", Tipo: "normalmap", Perilla: "Normales", Nombre: "Relieve"}, {ID: "n4", Tipo: "vertexcolor"}},
+		Cables: []Cable{{De: "n2.rgb", A: "n1.color"}, {De: "n3.normal", A: "n1.normal"}, {De: "n4.r", A: "n1.roughness"}}}
+	gen, err := generar(g, tipos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{"LightMode SinglePassAndImageBased", "Texture2D Normales -LINEAR", "GLSL300 GLSL150 GLSL100", "WorldNormalMatrix"} {
+		if !strings.Contains(gen.J3md, x) {
+			t.Errorf("j3md without %q:\n%s", x, gen.J3md)
+		}
+	}
+	for _, x := range []string{"PBRLightingUtils.glsllib", "PBRLightingUtils_computeDirectLightContribution", "surface.normal = normalize(surface.tbnMat", "// n3 · Relieve · Normal map", "chimuColor"} {
+		if !strings.Contains(gen.Frag, x) {
+			t.Errorf("frag without %q", x)
+		}
+	}
+	if !strings.Contains(gen.Glow, "#define CHIMU_GLOW 1") || strings.Contains(gen.Frag, "#define CHIMU_GLOW 1") {
+		t.Error("only the Glow pass defines CHIMU_GLOW")
+	}
+	if !strings.Contains(gen.Vert, "wTangent = vec4(") || !strings.Contains(gen.Vert, "attribute vec4 inColor;") || strings.Contains(gen.Frag, "attribute ") {
+		t.Error("the vertex shader passes tangent and vertex color; the fragment has no attributes")
+	}
+	mini, err := generarMini(g, tipos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// las primeras salidas tienen esfera; todas tienen su Ver para «view node»
+	if mini.Salidas["n2.rgb"] != 0 || len(mini.Minis) != 3 {
+		t.Errorf("minis %v salidas %v", mini.Minis, mini.Salidas)
+	}
+	for _, s := range []string{"n2.alpha", "n3.normal", "n4.g", "n4.alpha"} {
+		if v, ok := mini.Salidas[s]; !ok || (s != "n3.normal" && v < len(mini.Minis)) {
+			t.Errorf("salida %s: %v %v", s, v, ok)
+		}
+	}
+	if _, ok := mini.Salidas["n2.map"]; ok {
+		t.Error("a texture output has no view")
+	}
+	// un grafo con Surface sola compila
+	g2 := &Grafo{Nombre: "X", Nodos: []NodoGrafo{{ID: "n1", Tipo: "surface"}}}
+	if _, err := generar(g2, tipos); err != nil {
+		t.Error("an empty Surface graph must compile:", err)
 	}
 }

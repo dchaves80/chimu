@@ -118,15 +118,17 @@ type Taller struct {
 	nMarca    int64
 	noGuardar bool // una perilla a prueba: no va al JSON ligado
 	// el grafo de nodos abierto (taller_grafo.go) y la carpeta del shader temporal
-	gr      estadoGrafo
-	vs      string // chimu taller vs REV: el commit que se está mostrando («abc1234 «msg» (hace 2 días)»)
-	vsDir   string // sus archivos, fuera del juego
-	trabajo string
-	lz      estadoLienzo // el lienzo de nodos (taller_lienzo.go)
-	pend    map[int64]*pendienteTaller
-	volver  *volverGrafo   // un grafo recién abierto que todavía no compiló: si falla, la pantalla vuelve a esto
-	cam     map[string]any // la cámara, como la contó el motor
-	radio   float64        // el radio del modelo que se ve (metros)
+	gr          estadoGrafo
+	vs          string // chimu taller vs REV: el commit que se está mostrando («abc1234 «msg» (hace 2 días)»)
+	vsDir       string // sus archivos, fuera del juego
+	trabajo     string
+	lz          estadoLienzo // el lienzo de nodos (taller_lienzo.go)
+	pend        map[int64]*pendienteTaller
+	volver      *volverGrafo   // un grafo recién abierto que todavía no compiló: si falla, la pantalla vuelve a esto
+	chequeando  string         // el nodo que se está compilando solo (chimu taller node check)
+	datosModelo []string       // lo que traen las mallas del modelo que se ve: Position, Normal, TexCoord, Tangent, Color…
+	cam         map[string]any // la cámara, como la contó el motor
+	radio       float64        // el radio del modelo que se ve (metros)
 	// req003 (taller_sesion.go)
 	sesionPend    *sesionTaller // la sesión anterior: lo que va por orden cuando el motor está listo
 	sesionLista   bool          // ya se volvió a ella: desde ahora se guarda
@@ -143,6 +145,7 @@ type Taller struct {
 	defines       []string          // los defines prendidos
 	glsl          string            // la versión de GLSL que eligió jME
 	vista         string            // una vista de control encima del material ("" = el material)
+	verNodo       string            // chimu taller view node: «n3.normal» (se vuelve a pedir cuando el grafo cambia)
 	guardado      map[string]string // las perillas como están en el .j3m abierto o guardado
 	guardadoPend  bool              // se abrió un .j3m: sus perillas, cuando lleguen, son lo guardado
 	sesionCambios map[string]string // las perillas del .j3m que la sesión anterior dejó sin guardar
@@ -433,6 +436,7 @@ func (a *App) pasoTaller(dt float32) {
 		return
 	}
 	defer a.guardarSesion()
+	a.vigilarNodos()
 	for {
 		var ev map[string]any
 		select {
@@ -487,6 +491,15 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 	case "modelo":
 		t.modelo = s("nombre")
 		t.radio, _ = ev["radio"].(float64)
+		if ds, ok := ev["datos"].([]any); ok {
+			t.datosModelo = t.datosModelo[:0]
+			for _, d := range ds {
+				if x, ok := d.(string); ok {
+					t.datosModelo = append(t.datosModelo, x)
+				}
+			}
+			t.avisarDatos()
+		}
 		if l := t.lg.liga; l != nil && l.Grupo != "" { // gema_oro.glb → la variante oro
 			for _, v := range t.lg.variantes {
 				if v != t.lg.variante && strings.Contains(normal(filepath.Base(t.modelo)), normal(v)) {
@@ -514,12 +527,18 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.glsl = s("glsl")
 	case "vista":
 		t.vista = s("modo")
+		if !strings.HasPrefix(t.vista, "node ") {
+			t.verNodo = ""
+		}
 		if t.vista == "off" {
 			t.vista = ""
 		}
 		if strings.HasPrefix(t.vista, "tex ") {
 			t.anotar("the view shows " + strings.TrimPrefix(t.vista, "tex ") + " flat, UV −0.5 to 1.5 (its edge reading shows around it), " +
 				"as the numbers the shader gets: an sRGB knob gets them linearized, so a color texture looks darker than its file")
+		} else if strings.HasPrefix(t.vista, "node ") {
+			t.anotar("the view shows what comes out of " + strings.TrimPrefix(t.vista, "node ") + " on the model, like its small view, " +
+				"no light: a number as grey, a vec2 as red-green, a vec3 as rgb (below 0 is black); it follows the graph and the knobs")
 		} else if t.vista != "" {
 			t.anotar("the view shows the mesh's " + t.vista + " as color (values as they are; −1..1 vectors as 0..1)")
 		}
@@ -578,6 +597,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		}
 		if s("def") == t.material {
 			a.ligarMaterial()
+			t.texturasDelGrafo()
 		}
 	case "param":
 		k := s("k")
@@ -615,6 +635,21 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		a.manoCambiada(s("archivos"))
 	case "aviso":
 		t.anotar(s("msg"))
+	case "chequeo": // chimu taller node check: el nodo solo, compilado aparte (lo que se ve no cambia)
+		quien := t.chequeando
+		t.chequeando = ""
+		if b, _ := ev["ok"].(bool); b {
+			t.anotar("node check " + quien + ": it compiles")
+			break
+		}
+		m := s("msg")
+		if arch := s("archivo"); arch != "" && f("linea") > 0 {
+			m = fmt.Sprintf("%s:%d  %s", arch, int(f("linea")), s("detalle"))
+		}
+		t.anotar("ERROR node check " + quien + ": " + m)
+		if x := s("texto"); x != "" {
+			t.anotar("  › " + x)
+		}
 	case "stderr":
 		l := s("l")
 		t.errores = append(t.errores, l)

@@ -2,6 +2,11 @@
 
 Escrito por Shaders (demo-shaders), 2026-12-14, a pedido de David: «escribí todo lo que haga falta y se te ocurra; me gustó sobre todo la idea del nodo propio».
 
+
+> **Estado (Chimu, 2026-12-14):** hechas las tandas 1 a 4 del orden de abajo (G1–G2 y F, A1–A3 y A6–A7, B1 y C,
+> E1 y E3). Lo que hay y cómo se usa: `chimu help lab` («Node graphs»). Queda la tanda 5. A8 (juntar nodos en una
+> caja) no va: David lo descartó. El detalle, en `taller/README.md` («req004»).
+
 ## La idea, en una línea
 
 **Todo lo que se puede hacer en un shader escrito a mano se tiene que poder hacer en un grafo, y lo que el especialista escribe a mano tiene que poder volverse una caja con nombre que cualquiera reutiliza.**

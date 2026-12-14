@@ -42,32 +42,38 @@ import (
 var nodosDeFabrica embed.FS
 
 type Puerto struct {
-	Nombre string `json:"name"`
-	Tipo   string `json:"type"` // float, vec2, vec3, vec4; en las perillas también color y texture
-	Def    string `json:"default,omitempty"`
-	J3md   string `json:"-"`               // en un material a mano: su tipo en el .j3md (Float, Color, Texture2D…)
-	Marcas string `json:"-"`               // en un .j3md: lo que va después del nombre («-LINEAR»)
-	Nota   string `json:"about,omitempty"` // su explicación, con su rango si tiene («cuánto moja [0..1]»)
+	Nombre  string `json:"name"`
+	Tipo    string `json:"type"` // float, vec2, vec3, vec4; en las perillas también color y texture
+	Def     string `json:"default,omitempty"`
+	J3md    string `json:"-"`               // en un material a mano: su tipo en el .j3md (Float, Color, Texture2D…)
+	Marcas  string `json:"-"`               // en un .j3md: lo que va después del nombre («-LINEAR»)
+	Nota    string `json:"about,omitempty"` // su explicación, con su rango si tiene («cuánto moja [0..1]»)
+	Perilla bool   `json:"knob,omitempty"`  // en un nodo función: sin cable, es una perilla del material
 }
 
 type TipoNodo struct {
-	ID       string      `json:"id"` // el nombre del archivo, sin .nodo
-	Nombre   string      `json:"name"`
-	Acerca   string      `json:"about,omitempty"`
-	Grupo    string      `json:"group,omitempty"`
-	Entran   []Puerto    `json:"in,omitempty"`
-	Params   []Puerto    `json:"params,omitempty"`
-	Salen    []Puerto    `json:"out,omitempty"`
-	Global   string      `json:"global,omitempty"`
-	Codigo   string      `json:"code"`
-	Origen   string      `json:"origin"` // "chimu" o la ruta en el proyecto
-	Mano     *fuenteMano `json:"-"`      // un material escrito a mano, entero (taller_mano.go)
-	esSalida bool
+	ID     string      `json:"id"` // el nombre del archivo, sin .nodo
+	Nombre string      `json:"name"`
+	Acerca string      `json:"about,omitempty"`
+	Grupo  string      `json:"group,omitempty"`
+	Entran []Puerto    `json:"in,omitempty"`
+	Params []Puerto    `json:"params,omitempty"`
+	Salen  []Puerto    `json:"out,omitempty"`
+	Global string      `json:"global,omitempty"`
+	Codigo string      `json:"code"`
+	Origen string      `json:"origin"` // "chimu" o la ruta en el proyecto
+	Mano   *fuenteMano `json:"-"`      // un material escrito a mano, entero (taller_mano.go)
+	// un nodo propio hecho función GLSL (taller_funciones.go): el archivo que lo trae y la función que se llama
+	Funcion, Retorno string   `json:"-"`
+	Archivo          string   `json:"file,omitempty"` // «Nodos/Agua.glsllib»
+	Linea, LineaFin  int      `json:"-"`
+	Firma            []string `json:"-"` // los parámetros en el orden de la función
+	esSalida         bool
 }
 
 var reIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-var talTipos = map[string]int{"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "texture": 0}
+var talTipos = map[string]int{"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "texture": 0, "int": 1, "bool": 1, "sampler2D": 0, "samplerCube": 0}
 
 // leerNodo: un .nodo. id es el nombre del archivo.
 func leerNodo(id, texto, origen string) (*TipoNodo, error) {
@@ -112,7 +118,7 @@ func leerNodo(id, texto, origen string) (*TipoNodo, error) {
 	}
 	n.Global = strings.TrimRight(strings.Join(global, "\n"), "\n ")
 	n.Codigo = strings.TrimRight(strings.Join(codigo, "\n"), "\n ")
-	n.esSalida = id == "output"
+	n.esSalida = id == "output" || id == "surface"
 	vistos := map[string]bool{}
 	for _, ps := range [][]Puerto{n.Entran, n.Params, n.Salen} {
 		for _, p := range ps {
@@ -132,17 +138,25 @@ func leerPuerto(t string) (Puerto, string, error) {
 		t = strings.TrimSpace(t[:i])
 	}
 	f := strings.Fields(t)
+	marcas := ""
+	if len(f) == 4 && f[0] == "param" && f[1] == "texture" && (f[3] == "linear" || f[3] == "lineal") { // una textura de datos
+		f, marcas = f[:3], "-LINEAR"
+	}
 	if len(f) != 3 || (f[0] != "in" && f[0] != "out" && f[0] != "param") {
-		return Puerto{}, "", fmt.Errorf("expected «in|param|out TYPE NAME [= VALUE]», got «%s»", t)
+		return Puerto{}, "", fmt.Errorf("expected «in|param|out TYPE NAME [= VALUE]» (a param texture can end in «linear»), got «%s»", t)
 	}
 	tipo, nombre := f[1], f[2]
-	if _, ok := talTipos[tipo]; !ok || (f[0] != "param" && (tipo == "color" || tipo == "texture")) {
-		return Puerto{}, "", fmt.Errorf("unknown type «%s» (float, vec2, vec3, vec4; for a param also color and texture)", tipo)
+	if f[0] == "out" && tipo == "sampler2D" { // la imagen de un param texture, entera, para un nodo que la lea a su modo
+		if !reIdent.MatchString(def) {
+			return Puerto{}, "", fmt.Errorf("«out sampler2D %s = PARAM»: the texture param it gives out", nombre)
+		}
+	} else if _, ok := talTipos[tipo]; !ok || tipo == "int" || tipo == "bool" || esMuestreo(tipo) || (f[0] != "param" && (tipo == "color" || tipo == "texture")) {
+		return Puerto{}, "", fmt.Errorf("unknown type «%s» (float, vec2, vec3, vec4; for a param also color and texture; out sampler2D = PARAM)", tipo)
 	}
 	if !reIdent.MatchString(nombre) || palabraGLSL[nombre] {
 		return Puerto{}, "", fmt.Errorf("«%s» can't be a name in GLSL", nombre)
 	}
-	return Puerto{Nombre: nombre, Tipo: tipo, Def: def}, f[0], nil
+	return Puerto{Nombre: nombre, Tipo: tipo, Def: def, Marcas: marcas}, f[0], nil
 }
 
 var palabraGLSL = map[string]bool{"in": true, "out": true, "inout": true, "uniform": true, "varying": true, "attribute": true,
@@ -150,8 +164,9 @@ var palabraGLSL = map[string]bool{"in": true, "out": true, "inout": true, "unifo
 	"if": true, "else": true, "for": true, "while": true, "return": true, "main": true, "texture": true, "discard": true,
 	"const": true, "void": true, "true": true, "false": true, "struct": true}
 
-// tiposDeNodo: los de fábrica y los del proyecto (que pueden reemplazar a uno de fábrica con el mismo nombre de archivo).
-func tiposDeNodo(raiz string) (map[string]*TipoNodo, []error) {
+// tiposDeNodo: los de fábrica y los del proyecto (que pueden reemplazar a uno de fábrica con el mismo nombre de archivo),
+// y los nodos función de Nodos/*.glsllib en las carpetas de recursos (esos no reemplazan a nadie).
+func tiposDeNodo(raiz string, recursos ...string) (map[string]*TipoNodo, []error) {
 	out := map[string]*TipoNodo{}
 	var errs []error
 	ms, _ := nodosDeFabrica.ReadDir("taller/nodos")
@@ -182,6 +197,15 @@ func tiposDeNodo(raiz string) (map[string]*TipoNodo, []error) {
 			out[id] = n
 		}
 	}
+	fs, es := funcionesDelModulo(raiz, recursos)
+	errs = append(errs, es...)
+	for _, n := range fs {
+		if x := out[n.ID]; x != nil {
+			errs = append(errs, fmt.Errorf("%s: node %s: there is already a node «%s» (%s): rename the function", n.Origen, n.Nombre, n.ID, x.Origen))
+			continue
+		}
+		out[n.ID] = n
+	}
 	return out, errs
 }
 
@@ -192,6 +216,7 @@ type NodoGrafo struct {
 	Tipo    string            `json:"type"`
 	X       float32           `json:"x"`
 	Y       float32           `json:"y"`
+	Nombre  string            `json:"name,omitempty"`   // su nombre propio en este grafo («Humedad de la base»): lo que es acá, no su tipo
 	Perilla string            `json:"knob,omitempty"`   // el nombre de su perilla en el material (si tiene params)
 	Valores map[string]string `json:"values,omitempty"` // entradas sin cable y params: su valor
 	Codigo  *string           `json:"code,omitempty"`   // su propio código, en vez del de su tipo
@@ -237,6 +262,14 @@ func partir(s string) (string, string) {
 	return s[:i], s[i+1:]
 }
 
+// rotuloNodo: cómo se llama un nodo: su nombre propio («Humedad de la base · Mix») o, si no tiene, el de su tipo.
+func rotuloNodo(n *NodoGrafo, t *TipoNodo) string {
+	if n.Nombre != "" {
+		return n.Nombre + " · " + t.Nombre
+	}
+	return t.Nombre
+}
+
 // ---------- el generador ----------
 
 // Generado: los archivos de un material, y de qué nodo es cada línea de los .frag (para marcar el nodo de un error).
@@ -244,13 +277,16 @@ type Generado struct {
 	J3md, Vert, Frag, Glow string
 	LineaNodo              map[int]string // línea del .frag (1…) → id del nodo; vale igual para el de Glow
 	Perillas               []PerillaGen
-	Minis                  []string // solo en el de las vistas chicas: el nodo de cada Ver (0, 1, 2…)
+	Minis                  []string       // solo en el de las vistas chicas: el nodo de cada Ver (0, 1, 2…)
+	Salidas                map[string]int // también ahí: cada salida («n3.normal») → su Ver; las primeras son las de Minis
+	Avisos                 []string       // cables que quedaron sin enchufe (el nodo cambió): siguen en el grafo, sin usarse
 }
 
 type PerillaGen struct {
 	Nombre, Tipo, Def, Nodo string
 	J3md                    string // de un material a mano: su tipo en el .j3md; su código ya la declara
 	Marcas, Nota            string // «-LINEAR»; su comentario en el .j3md (la explicación y el rango)
+	Puerto                  string // el param (o la entrada sin cable de un nodo función) del nodo que la da
 }
 
 // rutasMaterial: dónde van los archivos del material «nombre» bajo una carpeta de recursos.
@@ -296,8 +332,13 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	if err != nil {
 		return nil, err
 	}
+	sup := salida.Tipo == "surface" // la salida iluminada: la luz de PBRLighting de jME
+	if sup && fm != nil {
+		return nil, fmt.Errorf("a hand-written material goes into Output, not into Surface (it brings its own light)")
+	}
 	// lo que llega a cada entrada
 	entra := map[string]Cable{} // "nodo.entrada" → cable
+	var avisos []string
 	for _, c := range g.Cables {
 		dn, dp := partir(c.De)
 		an, ap := partir(c.A)
@@ -305,11 +346,17 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 		if nd == nil || na == nil {
 			return nil, fmt.Errorf("wire %s → %s: no such node", c.De, c.A)
 		}
-		if puerto(tipos[nd.Tipo].Salen, dp) == nil {
-			return nil, fmt.Errorf("wire %s → %s: %s has no output «%s»", c.De, c.A, tipos[nd.Tipo].Nombre, dp)
+		pd, pa := puerto(tipos[nd.Tipo].Salen, dp), puerto(tipos[na.Tipo].Entran, ap)
+		if pd == nil { // el nodo cambió (su archivo): el cable queda, sin usarse, y se avisa
+			avisos = append(avisos, fmt.Sprintf("%s no longer exists in %s: the wire %s → %s stays, unused (%s)", c.De, tipos[nd.Tipo].Nombre, c.De, c.A, nombresPuertos(tipos[nd.Tipo].Salen)))
+			continue
 		}
-		if puerto(tipos[na.Tipo].Entran, ap) == nil {
-			return nil, fmt.Errorf("wire %s → %s: %s has no input «%s»", c.De, c.A, tipos[na.Tipo].Nombre, ap)
+		if pa == nil {
+			avisos = append(avisos, fmt.Sprintf("%s no longer exists in %s: the wire %s → %s stays, unused, and %s goes by its default (%s)", c.A, tipos[na.Tipo].Nombre, c.De, c.A, tipos[na.Tipo].Nombre, nombresPuertos(tipos[na.Tipo].Entran)))
+			continue
+		}
+		if (esMuestreo(pd.Tipo) || esMuestreo(pa.Tipo)) && pd.Tipo != pa.Tipo {
+			return nil, fmt.Errorf("wire %s → %s: a texture (%s) only goes into a texture input of the same kind (%s → %s)", c.De, c.A, "sampler2D", pd.Tipo, pa.Tipo)
 		}
 		entra[c.A] = c
 	}
@@ -348,7 +395,17 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 		}
 	}
 
-	gen := &Generado{LineaNodo: map[int]string{}}
+	gen := &Generado{LineaNodo: map[int]string{}, Avisos: avisos}
+	// una textura entera que entra en una entrada «· linear» (datos: altura, normales…): su perilla se lee lineal
+	lineal := map[string]bool{} // "nodo.param"
+	for _, c := range entra {
+		dn, dp := partir(c.De)
+		an, ap := partir(c.A)
+		td, ta := tipos[g.nodo(dn).Tipo], tipos[g.nodo(an).Tipo]
+		if pd, pa := puerto(td.Salen, dp), puerto(ta.Entran, ap); pd != nil && pa != nil && esMuestreo(pd.Tipo) && pa.Marcas == "-LINEAR" {
+			lineal[dn+"."+pd.Def] = true
+		}
+	}
 	// las perillas (params): una por param de cada nodo usado; el nombre lo da el nodo
 	usadas := map[string]string{}
 	for _, n := range orden {
@@ -366,7 +423,35 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			if v, ok := n.Valores[p.Nombre]; ok {
 				def = v
 			}
-			gen.Perillas = append(gen.Perillas, PerillaGen{Nombre: nom, Tipo: p.Tipo, Def: def, Nodo: n.ID, J3md: p.J3md, Marcas: p.Marcas, Nota: p.Nota})
+			marcas := p.Marcas
+			if lineal[n.ID+"."+p.Nombre] {
+				marcas = "-LINEAR"
+			}
+			gen.Perillas = append(gen.Perillas, PerillaGen{Nombre: nom, Tipo: p.Tipo, Def: def, Nodo: n.ID, J3md: p.J3md, Marcas: marcas, Nota: p.Nota, Puerto: p.Nombre})
+		}
+	}
+	// las entradas sin cable de un nodo función que son perillas («· knob», o una textura): una perilla cada una
+	perillaDe := map[string]string{} // "nodo.entrada" → la perilla
+	for _, n := range orden {
+		t := tipos[n.Tipo]
+		if t.Funcion == "" {
+			continue
+		}
+		for _, p := range t.Entran {
+			if _, ok := entra[n.ID+"."+p.Nombre]; ok || !(p.Perilla || esMuestreo(p.Tipo)) {
+				continue
+			}
+			nom := nombrePerillaEntrada(n, p, usadas)
+			if otro, ok := usadas[nom]; ok && otro != n.ID {
+				return nil, fmt.Errorf("two nodes (%s and %s) use the knob name «%s» (chimu taller node knob ID NAME)", otro, n.ID, nom)
+			}
+			usadas[nom] = n.ID
+			perillaDe[n.ID+"."+p.Nombre] = nom
+			def := p.Def
+			if v, ok := n.Valores[p.Nombre]; ok {
+				def = v
+			}
+			gen.Perillas = append(gen.Perillas, PerillaGen{Nombre: nom, Tipo: p.Tipo, Def: def, Nodo: n.ID, Marcas: p.Marcas, Nota: p.Nota, Puerto: p.Nombre})
 		}
 	}
 
@@ -382,15 +467,26 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	linea("", fmt.Sprintf("// Made by Chimu's shader lab from %s.graph.json: edit the graph, not this file.", g.Nombre))
 	linea("", `#import "Common/ShaderLib/GLSLCompat.glsllib"`)
+	lineaGlow := 0 // la línea que cambia en la pasada Glow (y en las vistas chicas): ahí no hay luz
+	if sup {
+		marca := "// the lit pass: jME's PBR light"
+		if mini {
+			marca = "#define CHIMU_GLOW 1"
+		}
+		linea("", marca)
+		lineaGlow = len(f)
+		linea("", cabeceraSuperficie)
+	}
 	manoIni, manoFin := 0, 0
 	var manoGlow string
 	if fm != nil { // lo que el código a mano ya declara no se vuelve a declarar
 		todo := fm.FragVisto
-		for _, d := range [][2]string{{"uniform float g_Time;", "g_Time"}, {"uniform vec3 g_CameraPosition;", "g_CameraPosition"}, {"varying vec2 texCoord;", "texCoord"}, {"varying vec3 wNormal;", "wNormal"}, {"varying vec3 wPosition;", "wPosition"}} {
+		for _, d := range [][2]string{{"uniform float g_Time;", "g_Time"}, {"uniform vec3 g_CameraPosition;", "g_CameraPosition"}, {"uniform vec2 g_Resolution;", "g_Resolution"}, {"varying vec2 texCoord;", "texCoord"}, {"varying vec3 wNormal;", "wNormal"}, {"varying vec3 wPosition;", "wPosition"}, {"varying vec4 wTangent;", "wTangent"}} {
 			if !declara(todo, d[1]) {
 				linea("", d[0])
 			}
 		}
+		linea("", strings.TrimRight(varyingsDeMalla, "\n"))
 		src := fm.Tec.FragSrc
 		if mn.Codigo != nil {
 			src = *mn.Codigo
@@ -404,7 +500,11 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			manoGlow = fuenteManoFrag(src, "vec3(0.0)")
 		}
 	} else {
-		linea("", "uniform float g_Time;\nuniform vec3 g_CameraPosition;\nvarying vec2 texCoord;\nvarying vec3 wNormal;\nvarying vec3 wPosition;")
+		linea("", "uniform float g_Time;\nuniform vec3 g_CameraPosition;\nuniform vec2 g_Resolution;")
+		if !sup { // con la salida iluminada, estos los declara la biblioteca de PBR de jME
+			linea("", "varying vec2 texCoord;\nvarying vec3 wNormal;\nvarying vec3 wPosition;\nvarying vec4 wTangent;")
+		}
+		linea("", strings.TrimRight(varyingsDeMalla, "\n"))
 	}
 	linea("", "#define TIME g_Time\n#define UV texCoord\n#define NORMAL normalize(wNormal)\n#define VIEW normalize(g_CameraPosition - wPosition)\n#define POSITION wPosition")
 	for _, p := range gen.Perillas {
@@ -414,6 +514,13 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	if mini {
 		linea("", "uniform float m_Ver;")
+	}
+	importados := map[string]bool{} // los archivos de nodos función: una vez cada uno, después de UV, NORMAL…
+	for _, n := range orden {
+		if t := tipos[n.Tipo]; t.Archivo != "" && !importados[t.Archivo] {
+			importados[t.Archivo] = true
+			linea(n.ID, fmt.Sprintf(`#import "%s"`, t.Archivo))
+		}
 	}
 	globales := map[string]bool{}
 	for _, n := range orden {
@@ -428,14 +535,47 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 		if t.esSalida {
 			continue
 		}
+		if t.Funcion != "" { // un nodo función: sus salidas, y la llamada con lo que llega a cada parámetro
+			var b strings.Builder
+			fmt.Fprintf(&b, "    // %s · %s\n", n.ID, rotuloNodo(n, t))
+			for _, p := range t.Salen {
+				fmt.Fprintf(&b, "    %s %s_%s;\n", tipoGLSL(p.Tipo), n.ID, p.Nombre)
+			}
+			var args []string
+			for _, nom := range t.Firma {
+				if p := puerto(t.Entran, nom); p != nil {
+					switch {
+					case perillaDe[n.ID+"."+nom] != "":
+						args = append(args, "m_"+perillaDe[n.ID+"."+nom])
+					default:
+						args = append(args, valorEntrada(g, n, *p, entra, tipos))
+					}
+				} else {
+					args = append(args, n.ID+"_"+nom)
+				}
+			}
+			llamada := fmt.Sprintf("%s(%s);", t.Funcion, strings.Join(args, ", "))
+			if t.Retorno != "void" {
+				llamada = n.ID + "_result = " + llamada
+			}
+			b.WriteString("    " + llamada)
+			linea(n.ID, b.String())
+			continue
+		}
 		if t.Mano != nil {
 			linea(n.ID, fmt.Sprintf("    // %s · %s\n    vec3 %s_rgb;\n    float %s_alpha;\n    vec3 %s_glow;\n    {\n        chimuMano();\n        %s_rgb = chimuManoColor.rgb;\n        %s_alpha = chimuManoColor.a;\n        %s_glow = CHIMU_MANO_GLOW;\n    }",
-				n.ID, t.Nombre, n.ID, n.ID, n.ID, n.ID, n.ID, n.ID))
+				n.ID, rotuloNodo(n, t), n.ID, n.ID, n.ID, n.ID, n.ID, n.ID))
 			continue
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "    // %s · %s\n", n.ID, t.Nombre)
+		fmt.Fprintf(&b, "    // %s · %s\n", n.ID, rotuloNodo(n, t))
 		for _, p := range t.Salen {
+			if esMuestreo(p.Tipo) { // la imagen entera: el uniform de su param, con otro nombre (hasta el final)
+				if q := puerto(t.Params, p.Def); q != nil {
+					fmt.Fprintf(&b, "    #define %s_%s m_%s\n", n.ID, p.Nombre, nombrePerilla(n, t, *q))
+				}
+				continue
+			}
 			fmt.Fprintf(&b, "    %s %s_%s;\n", tipoGLSL(p.Tipo), n.ID, p.Nombre)
 		}
 		for _, p := range t.Params { // una textura no se copia a una variable: su nombre pasa a ser el del uniform
@@ -453,7 +593,9 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			}
 		}
 		for _, p := range t.Salen {
-			fmt.Fprintf(&b, "        %s %s = %s(0.0);\n", tipoGLSL(p.Tipo), p.Nombre, tipoGLSL(p.Tipo))
+			if !esMuestreo(p.Tipo) {
+				fmt.Fprintf(&b, "        %s %s = %s(0.0);\n", tipoGLSL(p.Tipo), p.Nombre, tipoGLSL(p.Tipo))
+			}
 		}
 		cod := t.Codigo
 		if n.Codigo != nil {
@@ -463,7 +605,9 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 			b.WriteString("        " + l + "\n")
 		}
 		for _, p := range t.Salen {
-			fmt.Fprintf(&b, "        %s_%s = %s;\n", n.ID, p.Nombre, p.Nombre)
+			if !esMuestreo(p.Tipo) {
+				fmt.Fprintf(&b, "        %s_%s = %s;\n", n.ID, p.Nombre, p.Nombre)
+			}
 		}
 		b.WriteString("    }")
 		for _, p := range t.Params {
@@ -482,13 +626,23 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	}
 	cuerpo := f
 	ultima := len(f)
-	cuerpoGlow := cuerpo
+	cuerpoGlow := append([]string{}, cuerpo...)
 	if fm != nil { // en el de Glow va el .frag de su técnica Glow
 		cuerpoGlow = append(append(append([]string{}, cuerpo[:manoIni]...), strings.Split(manoGlow, "\n")...), cuerpo[manoFin:]...)
 	}
-	gen.Frag = strings.Join(append(append([]string{}, cuerpo...), "    gl_FragColor = vec4(out_color, out_alpha);", "}"), "\n") + "\n"
-	gen.Glow = strings.Join(append(append([]string{}, cuerpoGlow...), "    gl_FragColor = vec4(out_glow, 1.0);", "}"), "\n") + "\n"
-	gen.LineaNodo[ultima+1] = salida.ID
+	if sup { // los dos terminan igual; la pasada Glow tiene definido CHIMU_GLOW y se queda con el glow
+		cuerpoGlow[lineaGlow-1] = "#define CHIMU_GLOW 1"
+		fin := strings.Split(finSuperficie, "\n")
+		gen.Frag = strings.Join(append(append([]string{}, cuerpo...), fin...), "\n") + "\n"
+		gen.Glow = strings.Join(append(append([]string{}, cuerpoGlow...), fin...), "\n") + "\n"
+		for i := range fin {
+			gen.LineaNodo[ultima+1+i] = salida.ID
+		}
+	} else {
+		gen.Frag = strings.Join(append(append([]string{}, cuerpo...), "    gl_FragColor = vec4(out_color, out_alpha);", "}"), "\n") + "\n"
+		gen.Glow = strings.Join(append(append([]string{}, cuerpoGlow...), "    gl_FragColor = vec4(out_glow, 1.0);", "}"), "\n") + "\n"
+		gen.LineaNodo[ultima+1] = salida.ID
+	}
 
 	// ---- el .vert: lo mismo para todos
 	gen.Vert = vertGrafo
@@ -501,6 +655,9 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 	j3mdPerillas(&j, gen.Perillas)
 	j.WriteString("    }\n")
 	tec, tecG := tecnicaDe(fm, false), tecnicaDe(fm, true)
+	if sup {
+		tec.Sueltas = []string{"LightMode SinglePassAndImageBased"} // las luces de jME, como PBRLighting
+	}
 	j3mdTecnica(&j, "", v, fr, tec)
 	j3mdTecnica(&j, " Glow", v, gl, tecG)
 	j.WriteString("}\n")
@@ -511,14 +668,37 @@ func generarCon(g *Grafo, tipos map[string]*TipoNodo, mini bool) (*Generado, err
 // terminarMini: el final del shader de las vistas chicas (f: hasta los nodos, sin la salida).
 func terminarMini(g *Grafo, tipos map[string]*TipoNodo, gen *Generado, f []string, fm *fuenteMano) (*Generado, error) {
 	f = append(f, "    vec3 chimuVer = vec3(0.0);")
+	gen.Salidas = map[string]int{}
 	for _, n := range g.Nodos {
 		t := tipos[n.Tipo]
 		if t.esSalida || len(t.Salen) == 0 {
 			continue
 		}
 		p := t.Salen[0]
+		if esMuestreo(p.Tipo) {
+			if len(t.Salen) < 2 {
+				continue
+			}
+			p = t.Salen[1]
+		}
 		f = append(f, fmt.Sprintf("    if (abs(m_Ver - %d.0) < 0.5) chimuVer = %s;", len(gen.Minis), convertir(n.ID+"_"+p.Nombre, p.Tipo, "vec3")))
+		gen.Salidas[n.ID+"."+p.Nombre] = len(gen.Minis)
 		gen.Minis = append(gen.Minis, n.ID)
+	}
+	ver := len(gen.Minis) // las demás salidas, para chimu taller view node ID.SALIDA (no tienen esfera)
+	for _, n := range g.Nodos {
+		t := tipos[n.Tipo]
+		if t.esSalida {
+			continue
+		}
+		for _, p := range t.Salen {
+			if _, ya := gen.Salidas[n.ID+"."+p.Nombre]; ya || esMuestreo(p.Tipo) {
+				continue
+			}
+			f = append(f, fmt.Sprintf("    if (abs(m_Ver - %d.0) < 0.5) chimuVer = %s;", ver, convertir(n.ID+"_"+p.Nombre, p.Tipo, "vec3")))
+			gen.Salidas[n.ID+"."+p.Nombre] = ver
+			ver++
+		}
 	}
 	gen.Frag = strings.Join(append(f, "    gl_FragColor = vec4(chimuVer, 1.0);", "}"), "\n") + "\n"
 	nom := nombreMini(g.Nombre)
@@ -566,9 +746,9 @@ func j3mdPerillas(j *strings.Builder, ps []PerillaGen) {
 // tecnicaDe: cómo va una técnica del .j3md del grafo; con un material a mano, con sus lenguajes, sus WorldParameters,
 // su Defines y su RenderState (los de su Glow para la de Glow; si no tiene Glow, los de la normal sin RenderState).
 func tecnicaDe(fm *fuenteMano, glow bool) tecnicaMano {
-	world := []string{"WorldViewProjectionMatrix", "WorldMatrix", "CameraPosition", "Time"}
-	if fm == nil {
-		return tecnicaMano{LangV: "GLSL150 GLSL100", LangF: "GLSL150 GLSL100", World: world}
+	world := []string{"WorldViewProjectionMatrix", "WorldMatrix", "CameraPosition", "Time", "Resolution", "WorldNormalMatrix", "ViewProjectionMatrix", "ViewMatrix"}
+	if fm == nil { // GLSL300 primero: sin él, en ANGLE compila como GLSL100 (sin texelFetch ni derivadas)
+		return tecnicaMano{LangV: "GLSL300 GLSL150 GLSL100", LangF: "GLSL300 GLSL150 GLSL100", World: world}
 	}
 	t := fm.Tec
 	if glow {
@@ -631,16 +811,94 @@ uniform mat4 g_WorldMatrix;
 attribute vec3 inPosition;
 attribute vec3 inNormal;
 attribute vec2 inTexCoord;
+attribute vec4 inTangent;
 varying vec2 texCoord;
 varying vec3 wNormal;
 varying vec3 wPosition;
-void main() {
+varying vec4 wTangent;
+` + atributosDeMalla + varyingsDeMalla + `void main() {
     texCoord = inTexCoord;
     wPosition = (g_WorldMatrix * vec4(inPosition, 1.0)).xyz;
     wNormal = (g_WorldMatrix * vec4(inNormal, 0.0)).xyz;
-    gl_Position = g_WorldViewProjectionMatrix * vec4(inPosition, 1.0);
+    wTangent = vec4((g_WorldMatrix * vec4(inTangent.xyz, 0.0)).xyz, inTangent.w);
+` + escribirDeMalla + `    gl_Position = g_WorldViewProjectionMatrix * vec4(inPosition, 1.0);
 }
 `
+
+// Lo que los nodos Vertex color, UV2 y Object leen de la malla. Un modelo que no trae un dato lo da en cero (el
+// color de vértice, negro): el taller avisa.
+const atributosDeMalla = `attribute vec4 inColor;
+attribute vec2 inTexCoord2;
+`
+
+const varyingsDeMalla = `varying vec4 chimuColor;
+varying vec2 chimuUV2;
+varying vec3 chimuLPos;
+varying vec3 chimuLNormal;
+`
+
+const escribirDeMalla = `    chimuColor = inColor;
+    chimuUV2 = inTexCoord2;
+    chimuLPos = inPosition;
+    chimuLNormal = inNormal;
+`
+
+// La salida iluminada (el nodo Surface): las mismas cuentas que PBRLighting de jME (sus bibliotecas). La pasada Glow
+// (y las vistas chicas) definen CHIMU_GLOW: ahí no hay luces.
+const cabeceraSuperficie = `#define ENABLE_PBRLightingUtils_getWorldPosition 1
+#define ENABLE_PBRLightingUtils_getWorldNormal 1
+#define ENABLE_PBRLightingUtils_getWorldTangent 1
+#define ENABLE_PBRLightingUtils_getTexCoord 1
+#ifndef CHIMU_GLOW
+#define ENABLE_PBRLightingUtils_computeDirectLightContribution 1
+#define ENABLE_PBRLightingUtils_computeProbesContribution 1
+#endif
+#import "Common/ShaderLib/module/pbrlighting/PBRLightingUtils.glsllib"
+#ifndef CHIMU_GLOW
+uniform vec4 g_LightData[NB_LIGHTS];
+uniform int g_LightCount;
+uniform bool g_IsFirstLightPass;
+#endif`
+
+const finSuperficie = `#ifndef CHIMU_GLOW
+    PBRSurface surface = PBRLightingUtils_createPBRSurface(normalize(g_CameraPosition - wPosition));
+    surface.bakedLightContribution = vec3(0.0);
+    surface.directLightContribution = vec3(0.0);
+    surface.envLightContribution = vec3(0.0);
+    vec3 chimuT = wTangent.xyz - surface.geometryNormal * dot(wTangent.xyz, surface.geometryNormal);
+    if (dot(chimuT, chimuT) > 1e-8) { // la normal del grafo viene en espacio tangente
+        chimuT = normalize(chimuT);
+        vec3 chimuB = cross(surface.geometryNormal, chimuT) * wTangent.w;
+        surface.tbnMat = mat3(chimuT, chimuB, surface.geometryNormal);
+        surface.hasTangents = true;
+        surface.normal = normalize(surface.tbnMat * normalize(out_normal));
+    }
+    surface.albedo = out_color;
+    surface.alpha = out_alpha;
+    surface.roughness = clamp(out_roughness, 1e-4, 1.0);
+    surface.metallic = clamp(out_metallic, 0.0, 1.0);
+    surface.ao = vec3(clamp(out_occlusion, 0.0, 1.0));
+    surface.emission = out_emission;
+    PBRLightingUtils_readSunLightExposureParams(surface);
+    PBRLightingUtils_calculatePreLightingValues(surface);
+    for (int i = 0; i < NB_LIGHTS; i += 3) {
+        #if (defined(GL_ES) && __VERSION__ >= 300) || (!defined(GL_ES) && __VERSION__ >= 150)
+        if (i >= g_LightCount * 3) {
+            break;
+        }
+        #endif
+        PBRLightingUtils_computeDirectLightContribution(g_LightData[i], g_LightData[i + 1], g_LightData[i + 2], surface);
+    }
+    PBRLightingUtils_computeProbesContribution(surface);
+    gl_FragColor.rgb = surface.directLightContribution;
+    if (g_IsFirstLightPass) {
+        gl_FragColor.rgb += surface.bakedLightContribution + surface.envLightContribution + surface.emission;
+    }
+    gl_FragColor.a = surface.alpha;
+#else
+    gl_FragColor = vec4(out_glow, 1.0);
+#endif
+}`
 
 func puerto(ps []Puerto, nombre string) *Puerto {
 	for i := range ps {
@@ -677,13 +935,29 @@ func tipoGLSL(t string) string {
 }
 
 func tipoJ3md(t string) string {
-	return map[string]string{"float": "Float", "vec2": "Vector2", "vec3": "Vector3", "vec4": "Vector4", "color": "Color", "texture": "Texture2D"}[t]
+	return map[string]string{"float": "Float", "vec2": "Vector2", "vec3": "Vector3", "vec4": "Vector4", "color": "Color", "texture": "Texture2D",
+		"int": "Int", "bool": "Boolean", "sampler2D": "Texture2D", "samplerCube": "TextureCubeMap"}[t]
 }
 
 // defJ3md: el valor por defecto como lo escribe un .j3md («1.0», «0.2 0.4 0.6 1.0»).
 func defJ3md(tipo, v string) string {
 	v = strings.TrimSpace(v)
-	if v == "" || tipo == "texture" {
+	if v == "" || tipo == "texture" || esMuestreo(tipo) {
+		return ""
+	}
+	switch tipo {
+	case "bool":
+		switch strings.ToLower(v) {
+		case "true", "1", "on", "yes":
+			return "true"
+		case "false", "0", "off", "no":
+			return "false"
+		}
+		return ""
+	case "int":
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return strconv.Itoa(int(f))
+		}
 		return ""
 	}
 	if tipo == "color" {
@@ -763,6 +1037,12 @@ func literal(v, t string) string {
 	if v == "" {
 		return tipoGLSL(t) + "(0.0)"
 	}
+	if t == "int" || t == "bool" {
+		if d := defJ3md(t, v); d != "" {
+			return d
+		}
+		return "(" + v + ")"
+	}
 	if c, ok := hexALineal(v); ok {
 		switch n {
 		case 1:
@@ -798,6 +1078,15 @@ func mustFloat(s string) float64 { f, _ := strconv.ParseFloat(s, 64); return f }
 
 // convertir: de un tipo a otro (un número se reparte; un color pierde o gana el alfa; un vector da su primer valor).
 func convertir(expr, de, a string) string {
+	if de == a {
+		return expr
+	}
+	if de == "int" || de == "bool" { // un entero o un sí/no: primero número
+		return convertir("float("+expr+")", "float", a)
+	}
+	if a == "int" || a == "bool" {
+		return a + "(" + convertir(expr, de, "float") + ")"
+	}
 	nd, na := talTipos[de], talTipos[a]
 	if nd == na {
 		return expr

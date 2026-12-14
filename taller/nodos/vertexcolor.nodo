@@ -1,0 +1,14 @@
+name: Vertex color
+about: The color painted on the model's vertices (in Blender: Color Attribute). Black if the model has none: the lab says so.
+group: Inputs
+out vec3 rgb
+out float alpha
+out float r
+out float g
+out float b
+code
+rgb = chimuColor.rgb;
+alpha = chimuColor.a;
+r = chimuColor.r;
+g = chimuColor.g;
+b = chimuColor.b;

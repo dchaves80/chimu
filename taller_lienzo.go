@@ -303,6 +303,9 @@ func (a *App) dibujarNodo(n *NodoGrafo, tipos map[string]*TipoNodo) {
 	a.dibujarMini(n, tp, b)
 	rl.DrawRectangle(int32(b.X+7), int32(b.Y+1), int32(b.Width-8), int32(lzCab-2), rl.Color{col.R / 5, col.G / 5, col.B / 5, 255})
 	tit := tp.Nombre
+	if n.Nombre != "" { // su nombre propio, y el tipo más chico al lado (en el mismo renglón: no cambia el alto)
+		tit = n.Nombre + " · " + tp.Nombre
+	}
 	if n.Codigo != nil {
 		tit += " ✎"
 	}
@@ -762,6 +765,10 @@ func (a *App) columnaNodo(r rl.Rectangle) {
 	y := r.Y
 	a.fUI.Texto(n.ID+" · "+strings.ToUpper(tp.Nombre), r.X, y, colorDeGrupo(tp.Grupo))
 	y += 32
+	if n.Nombre != "" {
+		a.fUIc.Texto("«"+n.Nombre+"»", r.X, y, textoUI)
+		y += 22
+	}
 	for _, l := range acomodar(a.fUIc, tp.Acerca, r.Width) {
 		a.fUIc.Texto(l, r.X, y, textoUI)
 		y += 22

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -25,6 +26,7 @@ type estadoMinis struct {
 	texW, texH    int
 	lado, cols, n int
 	ids           map[string]int // nodo → su cuadrito
+	salidas       map[string]int // «n3.normal» → su Ver en el material de las vistas chicas
 	pedidas       []string       // los nodos que se pidieron al motor (se vuelven ids cuando llegan)
 	activas       bool
 }
@@ -45,7 +47,58 @@ func (a *App) pedirMinis() {
 	}
 	j, _, _, _ := rutasMaterial(nombreMini(g.Nombre))
 	t.mi.pedidas = gen.Minis
+	t.mi.salidas = gen.Salidas
 	t.enviar(map[string]any{"cmd": "minis", "def": j, "n": len(gen.Minis), "fresco": true})
+	if t.verNodo != "" { // chimu taller view node: sigue viendo ese nodo con el shader nuevo
+		if err := a.mandarVerNodo(t.verNodo); err != nil {
+			t.verNodo = ""
+			t.anotar("view node: " + err.Error() + " (the view is back to the material)")
+			t.enviar(map[string]any{"cmd": "vista", "modo": "off"})
+		}
+	}
+}
+
+// mandarVerNodo: «n3» (su primera salida) o «n3.normal»: el material de las vistas chicas sobre el modelo, con su Ver.
+func (a *App) mandarVerNodo(cual string) error {
+	t := a.tal
+	g := t.gr.g
+	if g == nil {
+		return fmt.Errorf("no graph open (chimu taller graph open NAME)")
+	}
+	id, sal := partir(cual)
+	n := g.nodo(id)
+	if n == nil {
+		return fmt.Errorf("the graph has no node %s (chimu taller graph)", id)
+	}
+	tp := t.tiposNodo()[n.Tipo]
+	if tp == nil || tp.esSalida {
+		return fmt.Errorf("%s is the graph's output: that is the material itself (chimu taller view off)", id)
+	}
+	if sal == "" {
+		for _, p := range tp.Salen {
+			if !esMuestreo(p.Tipo) {
+				sal = p.Nombre
+				break
+			}
+		}
+	}
+	ver, ok := t.mi.salidas[id+"."+sal]
+	if !ok {
+		var hay []string
+		for _, p := range tp.Salen {
+			if !esMuestreo(p.Tipo) {
+				hay = append(hay, p.Nombre)
+			}
+		}
+		if len(hay) == 0 {
+			return fmt.Errorf("%s (%s) has nothing to show: a texture output is seen through the node that reads it", id, tp.Nombre)
+		}
+		return fmt.Errorf("%s (%s) has no output «%s»: %s", id, tp.Nombre, sal, strings.Join(hay, ", "))
+	}
+	j, _, _, _ := rutasMaterial(nombreMini(g.Nombre))
+	t.verNodo = id + "." + sal
+	t.enviar(map[string]any{"cmd": "vista", "def": j, "ver": ver, "nombre": t.verNodo})
+	return nil
 }
 
 func (a *App) apagarMinis() {

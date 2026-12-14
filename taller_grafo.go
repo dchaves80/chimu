@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Los grafos de ejemplo que vienen con Chimu (taller/ejemplos): se abren en cualquier proyecto, como uno nuevo.
@@ -46,10 +47,15 @@ type estadoGrafo struct {
 	g         *Grafo
 	tipos     map[string]*TipoNodo
 	gen       *Generado
-	err       string // por qué no se pudo generar (un cable que no va, un ciclo…)
-	sucio     bool   // con cambios sin guardar en el juego
-	errNodo   string // el nodo del último error de compilación
-	pendiente *Grafo // uno nuevo ya armado (de un material a mano), que abrirGrafo toma en vez del vacío
+	err       string   // por qué no se pudo generar (un cable que no va, un ciclo…)
+	sucio     bool     // con cambios sin guardar en el juego
+	errNodo   string   // el nodo del último error de compilación
+	pendiente *Grafo   // uno nuevo ya armado (de un material a mano), que abrirGrafo toma en vez del vacío
+	avisos    []string // los del último grafo generado (cables sin enchufe): se anotan cuando cambian
+	faltan    []string // lo que el grafo usa de la malla y el modelo no trae (tangentes, color de vértice…)
+	// los archivos de nodos del proyecto: cuándo se miraron y cómo estaban (taller_funciones.go)
+	nodosVisto time.Time
+	firmaNodos string
 }
 
 // carpetaTrabajo: donde se escribe el shader temporal de este proyecto (fuera del juego).
@@ -85,7 +91,7 @@ func (t *Taller) grafosDe() []string {
 func (t *Taller) tiposNodo() map[string]*TipoNodo {
 	if t.gr.tipos == nil {
 		var errs []error
-		t.gr.tipos, errs = tiposDeNodo(t.raiz)
+		t.gr.tipos, errs = tiposDeNodo(t.raiz, t.mod.Recursos...)
 		for _, e := range errs {
 			t.anotar("ERROR node file " + e.Error())
 		}
@@ -192,6 +198,13 @@ func (a *App) regenerar(poner bool) {
 		return
 	}
 	t.gr.err, t.gr.gen = "", gen
+	if strings.Join(gen.Avisos, "\n") != strings.Join(t.gr.avisos, "\n") {
+		for _, x := range gen.Avisos {
+			t.anotar("WARNING " + x)
+		}
+	}
+	t.gr.avisos = gen.Avisos
+	t.avisarDatos()
 	if err := escribirGenerado(t.trabajo, g.Nombre, gen); err != nil {
 		t.gr.err = err.Error()
 		t.anotar("ERROR " + err.Error())
@@ -206,6 +219,75 @@ func (a *App) regenerar(poner bool) {
 	} else {
 		t.enviar(map[string]any{"cmd": "recargar", "que": "graph " + g.Nombre})
 	}
+}
+
+// lugarLibre: dónde cae un nodo agregado por comando: el primer hueco de una grilla, a la izquierda de la salida,
+// donde no pise a ningún otro (antes caían unos sobre otros).
+func (t *Taller) lugarLibre(tipo string) (float32, float32) {
+	tipos := t.tiposNodo()
+	alto := float32(160)
+	if tp := tipos[tipo]; tp != nil {
+		alto = altoNodo(tp)
+	}
+	pisa := func(x, y float32) bool {
+		for _, n := range t.gr.g.Nodos {
+			h := float32(160)
+			if tp := tipos[n.Tipo]; tp != nil {
+				h = altoNodo(tp)
+			}
+			if x < n.X+lzAncho+30 && n.X < x+lzAncho+30 && y < n.Y+h+20 && n.Y < y+alto+20 {
+				return true
+			}
+		}
+		return false
+	}
+	for fila := 0; fila < 40; fila++ {
+		for col := 0; col < 3; col++ {
+			x, y := 120+float32(col)*240, 60+float32(fila)*120
+			if !pisa(x, y) {
+				return x, y
+			}
+		}
+	}
+	return 120, 60 + float32(len(t.gr.g.Nodos))*120
+}
+
+// datosQueUsa: lo que el grafo le pide a la malla y no todo modelo trae (nodo → dato de jME).
+var datosQueUsa = map[string][2]string{
+	"tangent": {"Tangent", "tangents"}, "normalmap": {"Tangent", "tangents"},
+	"vertexcolor": {"Color", "vertex colors"}, "uv2": {"TexCoord2", "a second UV"},
+}
+
+// avisarDatos: si el grafo usa algo que el modelo que se ve no trae, lo dice (en vez de que se vea negro o plano).
+func (t *Taller) avisarDatos() {
+	g := t.gr.g
+	if g == nil || len(t.datosModelo) == 0 {
+		t.gr.faltan = nil
+		return
+	}
+	tiene := map[string]bool{}
+	for _, d := range t.datosModelo {
+		tiene[d] = true
+	}
+	var faltan []string
+	vistos := map[string]bool{}
+	for _, n := range g.Nodos {
+		d, ok := datosQueUsa[n.Tipo]
+		if !ok && n.Tipo == "surface" && g.llega(n.ID+".normal") {
+			d, ok = datosQueUsa["normalmap"]
+		}
+		if !ok || tiene[d[0]] || vistos[d[0]] {
+			continue
+		}
+		vistos[d[0]] = true
+		faltan = append(faltan, fmt.Sprintf("the graph uses %s (%s) and %s does not have them", d[1], n.ID, modeloCLI(t.modelo)))
+	}
+	if strings.Join(faltan, "\n") != strings.Join(t.gr.faltan, "\n") {
+		for _, x := range faltan {
+			t.anotar("WARNING " + x)
+		}
+	}
+	t.gr.faltan = faltan
 }
 
 // cambioGrafo: después de tocar el grafo: queda sucio, se regenera.
@@ -242,8 +324,34 @@ func (a *App) agregarNodo(tipo string, x, y float32, perilla string) (string, er
 	if tp == nil {
 		return "", fmt.Errorf("there is no node «%s» (chimu taller nodes)", tipo)
 	}
-	if tp.esSalida {
-		return "", fmt.Errorf("the graph already has its Output")
+	if tp.esSalida { // Output ↔ Surface: la salida cambia en el lugar; los cables que van a algo que sigue estando, quedan
+		for i := range g.Nodos {
+			n := &g.Nodos[i]
+			viejo := t.tiposNodo()[n.Tipo]
+			if viejo == nil || !viejo.esSalida {
+				continue
+			}
+			if n.Tipo == tipo {
+				return n.ID, fmt.Errorf("the graph already has its %s (%s)", tp.Nombre, n.ID)
+			}
+			var quedan []Cable
+			var sueltos []string
+			for _, c := range g.Cables {
+				an, ap := partir(c.A)
+				if an == n.ID && puerto(tp.Entran, ap) == nil {
+					sueltos = append(sueltos, c.De+" → "+c.A)
+					continue
+				}
+				quedan = append(quedan, c)
+			}
+			g.Cables, n.Tipo = quedan, tipo
+			nota := fmt.Sprintf("%s: %s → %s", n.ID, viejo.Nombre, tp.Nombre)
+			if len(sueltos) > 0 {
+				nota += " (unwired: " + strings.Join(sueltos, ", ") + ")"
+			}
+			a.cambioGrafo(nota)
+			return n.ID, nil
+		}
 	}
 	id := g.nuevoID()
 	g.Nodos = append(g.Nodos, NodoGrafo{ID: id, Tipo: tipo, X: x, Y: y, Perilla: perilla})
@@ -371,11 +479,10 @@ func (a *App) valorNodo(id, k, v string) error {
 	}
 	n.Valores[k] = v
 	a.cambioGrafo(fmt.Sprintf("%s.%s = %s", id, k, v))
-	if p := puerto(tp.Params, k); p != nil && p.Tipo != "texture" && t.gr.gen != nil { // y la perilla, ya: sin esperar a recompilar
-		k := nombrePerilla(n, tp, *p)
-		for _, x := range t.gr.gen.Perillas { // solo si el nodo ya llega a la salida (si no, el material no la tiene)
-			if x.Nombre == k {
-				t.enviar(map[string]any{"cmd": "param", "k": k, "v": v})
+	if t.gr.gen != nil { // y la perilla, ya: sin esperar a recompilar (solo si el nodo llega a la salida)
+		for _, x := range t.gr.gen.Perillas {
+			if x.Nodo == id && x.Puerto == k && x.Tipo != "texture" && !esMuestreo(x.Tipo) {
+				t.enviar(map[string]any{"cmd": "param", "k": x.Nombre, "v": v})
 			}
 		}
 	}
@@ -410,19 +517,39 @@ func (t *Taller) perillaDelGrafo(k, v string) {
 		return
 	}
 	for _, p := range t.gr.gen.Perillas {
-		if p.Nombre != k {
+		if p.Nombre != k || p.Puerto == "" {
+			continue
+		}
+		if n := t.gr.g.nodo(p.Nodo); n != nil {
+			if n.Valores == nil {
+				n.Valores = map[string]string{}
+			}
+			n.Valores[p.Puerto] = v
+			t.gr.sucio = true
+		}
+	}
+}
+
+// texturasDelGrafo: un .j3md no lleva texturas por defecto: cuando llega el material del grafo, las que el grafo tiene
+// guardadas (los valores de sus nodos) se le ponen a las perillas que están vacías.
+func (t *Taller) texturasDelGrafo() {
+	if t.gr.g == nil || t.gr.gen == nil {
+		return
+	}
+	j, _, _, _ := rutasMaterial(t.gr.g.Nombre)
+	if t.material != j {
+		return
+	}
+	for _, p := range t.gr.gen.Perillas {
+		if !esMuestreo(p.Tipo) && p.Tipo != "texture" {
 			continue
 		}
 		n := t.gr.g.nodo(p.Nodo)
-		tp := t.tiposNodo()[n.Tipo]
-		for _, x := range tp.Params {
-			if nombrePerilla(n, tp, x) == k {
-				if n.Valores == nil {
-					n.Valores = map[string]string{}
-				}
-				n.Valores[x.Nombre] = v
-				t.gr.sucio = true
-			}
+		if n == nil || p.Puerto == "" || n.Valores[p.Puerto] == "" {
+			continue
+		}
+		if k := t.perilla(p.Nombre); k != nil && (k.V == "" || k.V == "—") {
+			t.enviar(map[string]any{"cmd": "param", "k": p.Nombre, "v": n.Valores[p.Puerto]})
 		}
 	}
 }
@@ -469,6 +596,27 @@ func (t *Taller) errorDeGrafo(archivo string, linea int) string {
 		return ""
 	}
 	_, _, f, gl := rutasMaterial(t.gr.g.Nombre)
+	if strings.HasPrefix(archivo, "Nodos/") { // en el archivo de un nodo función: el nodo cuya función tiene esa línea
+		primero := ""
+		for _, n := range t.gr.g.Nodos {
+			tp := t.tiposNodo()[n.Tipo]
+			if tp == nil || tp.Archivo != archivo {
+				continue
+			}
+			if primero == "" {
+				primero = n.ID
+			}
+			if linea >= tp.Linea && linea <= tp.LineaFin {
+				t.gr.errNodo = n.ID
+				return fmt.Sprintf("node %s (%s)", n.ID, tp.Nombre)
+			}
+		}
+		if primero != "" {
+			t.gr.errNodo = primero
+			return fmt.Sprintf("node %s (%s)", primero, t.tiposNodo()[t.gr.g.nodo(primero).Tipo].Nombre)
+		}
+		return ""
+	}
 	if archivo != f && archivo != gl {
 		return ""
 	}
@@ -497,6 +645,9 @@ func (t *Taller) textoGrafo() string {
 	fmt.Fprintf(&b, "graph %s · %s · %s\nlive shader: %s\n", g.Nombre, estado, j, filepath.Join(t.trabajo, filepath.FromSlash(f)))
 	if t.gr.err != "" {
 		fmt.Fprintf(&b, "ERROR graph: %s\n", t.gr.err)
+	}
+	for _, x := range append(append([]string{}, t.gr.avisos...), t.gr.faltan...) {
+		fmt.Fprintf(&b, "WARNING %s\n", x)
 	}
 	b.WriteString("nodes:\n")
 	for _, n := range g.Nodos {
@@ -535,7 +686,11 @@ func (t *Taller) textoGrafo() string {
 		if n.ID == t.gr.errNodo && t.msg != "" {
 			marca = "✗ "
 		}
-		fmt.Fprintf(&b, "%s%-4s %-10s in: %s · out: %s%s\n", marca, n.ID, n.Tipo, strings.Join(ins, ", "), strings.Join(outs, ", "), propio)
+		nombre := ""
+		if n.Nombre != "" {
+			nombre = "«" + n.Nombre + "» "
+		}
+		fmt.Fprintf(&b, "%s%-4s %-10s %sin: %s · out: %s%s\n", marca, n.ID, n.Tipo, nombre, strings.Join(ins, ", "), strings.Join(outs, ", "), propio)
 	}
 	return b.String()
 }
@@ -550,19 +705,57 @@ func (g *Grafo) cableA(entrada string) string {
 }
 
 // textoNodos: la paleta, para el agente.
-func (t *Taller) textoNodos() string {
+func (t *Taller) textoNodos(soloPropios bool) string {
 	tipos := t.tiposNodo()
 	var b strings.Builder
 	grupo := ""
 	for _, id := range gruposDeNodos(tipos) {
 		tp := tipos[id]
+		if soloPropios {
+			if tp.Origen == "chimu" {
+				continue
+			}
+			if tp.Grupo != grupo {
+				grupo = tp.Grupo
+				fmt.Fprintf(&b, "%s:\n", grupo)
+			}
+			fmt.Fprintf(&b, "  %s — %s\n    %s\n", tp.Nombre, tp.Acerca, tp.Origen)
+			for _, p := range tp.Entran {
+				x := "    in  " + p.Tipo + " " + p.Nombre
+				if p.Nota != "" {
+					x += " — " + p.Nota
+				}
+				if p.Def != "" {
+					x += " = " + p.Def
+				}
+				if p.Perilla || esMuestreo(p.Tipo) {
+					x += " · knob without a wire"
+				}
+				fmt.Fprintln(&b, x)
+			}
+			for _, p := range tp.Params {
+				fmt.Fprintf(&b, "    knob %s %s\n", p.Tipo, p.Nombre)
+			}
+			for _, p := range tp.Salen {
+				x := "    out " + p.Tipo + " " + p.Nombre
+				if p.Nota != "" {
+					x += " — " + p.Nota
+				}
+				fmt.Fprintln(&b, x)
+			}
+			continue
+		}
 		if tp.Grupo != grupo {
 			grupo = tp.Grupo
 			fmt.Fprintf(&b, "%s:\n", grupo)
 		}
 		var ins, outs []string
 		for _, p := range tp.Entran {
-			ins = append(ins, p.Tipo+" "+p.Nombre)
+			x := p.Tipo + " " + p.Nombre
+			if p.Perilla {
+				x += " (knob)"
+			}
+			ins = append(ins, x)
 		}
 		for _, p := range tp.Params {
 			ins = append(ins, "knob "+p.Tipo+" "+p.Nombre)
@@ -599,6 +792,11 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 		case "", "show", "ver":
 			return t.textoGrafo(), false
 		case "new", "nuevo":
+			for _, x := range args[3:] {
+				if x == "--surface" || x == "--lit" { // con la salida iluminada en vez de Output
+					t.gr.pendiente = &Grafo{Nombre: arg(2), Nodos: []NodoGrafo{{ID: "n1", Tipo: "surface", X: 640, Y: 220}}}
+				}
+			}
 			if err := a.abrirGrafo(arg(2), true); err != nil {
 				return "error: " + err.Error(), false
 			}
@@ -624,6 +822,42 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 		}
 		return "", true
 	}
+	if que == "nodo" { // lo que no necesita un grafo abierto: escribir, compilar y ver un nodo propio
+		switch sub {
+		case "new", "nuevo":
+			grupo := ""
+			for i := 3; i+1 < len(args); i++ {
+				if args[i] == "--group" || args[i] == "--grupo" {
+					grupo = args[i+1]
+				}
+			}
+			donde, err := a.nodoNuevo(arg(2), grupo)
+			if err != nil {
+				return "error: " + err.Error(), false
+			}
+			return fmt.Sprintf("New node %s: %s\nEdit the function there (it is plain GLSL); the palette and any open graph take it as you save. «chimu taller node check %s» compiles it alone; «node show %s» puts it alone on the model.", arg(2), donde, arg(2), arg(2)), false
+		case "check", "probar":
+			if err := a.nodoChequeo(arg(2)); err != nil {
+				return "error: " + err.Error(), false
+			}
+			return "", true
+		case "show", "ver":
+			salida, forzar := "", false
+			for _, x := range args[3:] {
+				if x == "--force" {
+					forzar = true
+				} else if salida == "" {
+					salida = x
+				}
+			}
+			nom, err := a.nodoAVer(arg(2), salida, forzar)
+			if err != nil {
+				return "error: " + err.Error(), false
+			}
+			t.anotar(t.yo() + ": node " + arg(2) + " alone on the model (graph " + nom + ", not saved)")
+			return "", true
+		}
+	}
 	if t.gr.g == nil {
 		return sinGrafo, false
 	}
@@ -631,10 +865,15 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 	case "nodo":
 		switch sub {
 		case "add", "agregar", "+":
-			var x, y float32 = 120 + float32(len(t.gr.g.Nodos)%4)*200, 80 + float32(len(t.gr.g.Nodos)/4)*170
-			perilla := ""
+			x, y := t.lugarLibre(arg(2))
+			perilla, nombre := "", ""
 			for i := 3; i < len(args); i++ {
 				switch args[i] {
+				case "--name", "--nombre":
+					if i+1 < len(args) {
+						nombre = strings.TrimSpace(args[i+1])
+						i++
+					}
 				case "--at":
 					if i+2 < len(args) {
 						fx, _ := strconv.ParseFloat(args[i+1], 32)
@@ -649,8 +888,13 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 					}
 				}
 			}
-			if _, err := a.agregarNodo(arg(2), x, y, perilla); err != nil {
+			id, err := a.agregarNodo(arg(2), x, y, perilla)
+			if err != nil {
 				return "error: " + err.Error(), false
+			}
+			if nombre != "" {
+				t.gr.g.nodo(id).Nombre = nombre
+				a.cambioGrafo(id + " named «" + nombre + "»")
 			}
 		case "rm", "remove", "quitar", "-":
 			if err := a.quitarNodo(arg(2)); err != nil {
@@ -701,6 +945,21 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 			default:
 				return "error: node code ID [--file FILE | --reset]", false
 			}
+		case "name", "nombre", "rename": // node name ID "Humedad de la base" · sin texto (o "") se lo saca
+			n := t.gr.g.nodo(arg(2))
+			if n == nil {
+				return "error: node name ID \"NAME\" (chimu taller graph lists the ids)", false
+			}
+			nombre := strings.TrimSpace(strings.Join(args[3:], " "))
+			if strings.ContainsAny(nombre, "\n\r") {
+				return "error: a node name is one line", false
+			}
+			n.Nombre = nombre
+			if nombre == "" {
+				a.cambioGrafo(n.ID + " without a name")
+			} else {
+				a.cambioGrafo(n.ID + " named «" + nombre + "»")
+			}
 		case "move", "mover":
 			n := t.gr.g.nodo(arg(2))
 			fx, e1 := strconv.ParseFloat(arg(3), 32)
@@ -712,7 +971,7 @@ func (a *App) ordenGrafo(que string, args []string, o orden) (string, bool) {
 			t.gr.sucio = true
 			return "", true
 		default:
-			return "error: node add TYPE [--knob NAME] [--at X Y] | rm ID | set ID INPUT VALUE | knob ID NAME | code ID [--file F | --reset] | move ID X Y", false
+			return "error: node add TYPE [--knob NAME] [--name \"NAME\"] [--at X Y] | name ID \"NAME\" | rm ID | set ID INPUT VALUE | knob ID NAME | code ID [--file F | --reset] | move ID X Y | new NAME [--group G] | check NAME | show NAME [OUTPUT] [--force]", false
 		}
 	case "cable":
 		if len(args) < 3 {

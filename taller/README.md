@@ -123,6 +123,27 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 
 ### Pedidos de los equipos
 - [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. El `.j3m` llegó con el req003.
+- [x] **req004, grafos a la par del shader a mano** (Shaders, de demo-shaders), tandas 1 a 4 (2026-12-14):
+  - **Los errores:** `graph from` copia la línea de luz (`LightMode`) y los `-LINEAR`; un comando nunca queda
+    colgado (el error vuelve enseguida, y a los 45 s como mucho); si el grafo convertido no compila, la pantalla
+    vuelve a lo que había.
+  - **Nodos propios como función GLSL:** `<recursos>/Nodos/X.glsllib`, una función con `// node: Nombre` arriba es
+    un nodo (sus parámetros, los enchufes; el comentario de cada uno da rango, valor, `· knob` y `· linear`). Se
+    lee en vivo; un error dice su archivo y su línea; el mismo archivo sirve con `#import` en un shader a mano.
+    `node new`, `node check`, `node show`, `nodes --mine`; la salida «map» de Texture lleva la textura a una función.
+  - **La salida Surface:** la luz de PBRLighting de jME (sus bibliotecas), con mapa de normales en espacio
+    tangente. Contra `PBRLighting.j3md` con los mismos valores: ΔE 0,30 en una esfera; la pared de ladrillo con
+    color y normales, 0,5 % de píxeles distintos (máx. ΔE 6,2). `graph new X --surface`; `node add surface`
+    cambia la salida en su lugar.
+  - **Los datos de la malla:** Vertex color, UV2, Tangent, Normal map, Object, Camera, World; si el modelo no trae
+    lo que el grafo usa, lo avisa. GLSL300 primero, como PBRLighting.
+  - **Ver cada caja y nombrarla:** `view node ID[.SALIDA]` (lo que sale de un nodo, en grande, sobre el modelo;
+    también las salidas que no tienen esfera), `node name ID "…"` y `node add --name` (en el lienzo, el listado
+    y los comentarios del código). Los nodos agregados por comando caen en un lugar libre.
+  - De paso: un grafo guardado volvía a abrir con sus texturas vacías (el `.j3md` no las lleva); ahora se ponen.
+  - Queda para después (parte 5 del pedido): los ~60 nodos de fábrica (D), el entorno con imágenes HDR (B3), los
+    nodos de vértice y de luz propia (A4, A5, B2), la biblioteca entre proyectos, `explain`, `probe`, la foto del
+    grafo, deshacer y `apply`. Juntar nodos en una caja (A8) no va (David).
 - [x] **req003, armar un shader desde cero** (Shaders, de demo-shaders): el material como `.j3m` y la sesión recordada en `taller/sesion.json`; las luces a la vista y regulables (de dónde viene, color, intensidad, posición, con el modelo o con la cámara, la ambiente); fotos de tamaño fijo y con el tiempo quieto; cámara con punto de mira, vistas rápidas, sin perspectiva y con nombre; `model --info`; vistas de control (normales, tangentes, UV, color de vértice, alambre, una textura plana); releer el proyecto; el shader compilado con sus defines; el rango de una perilla en su comentario y el espacio de color de cada textura.
 
 ### Etapa 4 · Comparar

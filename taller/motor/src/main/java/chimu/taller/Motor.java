@@ -423,7 +423,7 @@ public final class Motor extends SimpleApplication {
         if (mat != null) geo.setMaterial(vistaMat != null ? vistaMat : mat);
         rootNode.attachChild(geo);
         modelo = nombre;
-        evento("modelo", "nombre", nombre, "radio", Math.round(radio * 1000) / 1000.0, "geometrias", contarGeometrias(geo));
+        evento("modelo", "nombre", nombre, "radio", Math.round(radio * 1000) / 1000.0, "geometrias", contarGeometrias(geo), "datos", datosDe(geo));
         rangoUV = medirUV(geo);
         avisarLectura(null);
         if (mat != null) {
@@ -510,6 +510,33 @@ public final class Motor extends SimpleApplication {
         avisarPerillas();
         avisarDefines();
         return true;
+    }
+
+    /** Compila un material sin dejarlo puesto (lo que se ve no cambia): contesta «chequeo», ok o el error con su línea. */
+    private void compilarAparte(String def) {
+        assetManager.clearCache();
+        volcado = null;
+        try {
+            Material m = new Material(assetManager, def);
+            geo.setMaterial(m);
+            precompilar(m);
+            evento("chequeo", "def", def, "ok", true);
+        } catch (Exception ex) {
+            Map<String, Object> e = new LinkedHashMap<>(ErrorDeShader.de(ex, volcado, carpetas()));
+            e.put("def", def);
+            e.put("ok", false);
+            String msg = ex.getMessage() == null ? ex.toString() : ex.getMessage().trim();
+            for (Throwable c = ex.getCause(); c != null && c != c.getCause(); c = c.getCause())
+                if (c.getMessage() != null && !msg.contains(c.getMessage().trim())) msg += ": " + c.getMessage().trim();
+            e.put("msg", msg);
+            Object[] kv = new Object[e.size() * 2];
+            int i = 0;
+            for (var x : e.entrySet()) { kv[i++] = x.getKey(); kv[i++] = x.getValue(); }
+            evento("chequeo", kv);
+        } finally { // lo de antes, como lo deja probar(): el material, o la vista de control si hay una
+            Material antes = vistaMat != null && geoAntesDeTex == null ? vistaMat : mat;
+            if (antes != null) geo.setMaterial(antes);
+        }
     }
 
     private void fallo(Exception ex, String def) {
@@ -1054,6 +1081,9 @@ public final class Motor extends SimpleApplication {
             if (m.getMaterialDef().getMaterialParam(k) == null) continue;
             try { ponerParam(m, k, v); } catch (Exception ignored) { }
         }
+        if (vistaMat != null && vistaModo.startsWith("node ") && vistaMat.getMaterialDef().getMaterialParam(k) != null) {
+            try { ponerParam(vistaMat, k, v); } catch (Exception ignored) { }
+        }
         if (deseadoParams != null) deseadoParams.put(k, v); // si se rearma el material (un .j3m que cambió), vuelve con esto
         evento("param", "k", k, "v", valorDe(k));
         avisarDefines();
@@ -1426,6 +1456,22 @@ public final class Motor extends SimpleApplication {
         return b.toString().trim();
     }
 
+    /** Lo que traen las mallas del modelo (Position, Normal, TexCoord, Tangent, Color, TexCoord2…): si una pieza no lo trae, no cuenta. */
+    private static List<String> datosDe(com.jme3.scene.Spatial s) {
+        List<java.util.Set<String>> piezas = new ArrayList<>();
+        s.depthFirstTraversal(sp -> {
+            if (sp instanceof Geometry g) {
+                java.util.Set<String> d = new java.util.TreeSet<>();
+                for (var vb : g.getMesh().getBufferList()) d.add(vb.getBufferType().name());
+                piezas.add(d);
+            }
+        });
+        if (piezas.isEmpty()) return List.of();
+        java.util.Set<String> todas = new java.util.TreeSet<>(piezas.get(0));
+        for (var d : piezas) todas.retainAll(d);
+        return new ArrayList<>(todas);
+    }
+
     private static String rango(com.jme3.scene.VertexBuffer vb) {
         if (!(vb.getData() instanceof java.nio.FloatBuffer fb)) return " (" + vb.getFormat() + ")";
         int c = vb.getNumComponents();
@@ -1447,6 +1493,22 @@ public final class Motor extends SimpleApplication {
     static final List<String> VISTAS = List.of("normal", "tangent", "bitangent", "uv0", "uv1", "color", "color.r", "color.g", "color.b", "wire", "tex");
 
     /** Una vista de control encima del material, sin tocarlo (req003); «off» vuelve al material. */
+    /** chimu taller view node ID[.SALIDA]: el material de las vistas chicas (def) con su Ver en esa salida, sobre el
+     *  modelo: lo que sale de ese nodo, en grande. Las perillas, como están en la vista grande. */
+    private void verNodo(String def, int ver, String nombre) {
+        if (geoAntesDeTex != null) ponerVista("off", "");
+        Material v = new Material(assetManager, def);
+        if (mat != null) for (MatParam p : mat.getParams()) {
+            if (v.getMaterialDef().getMaterialParam(p.getName()) != null) v.setParam(p.getName(), p.getVarType(), p.getValue());
+        }
+        v.setFloat("Ver", ver);
+        precompilar(v);
+        vistaMat = v;
+        vistaModo = "node " + nombre;
+        geo.setMaterial(v);
+        evento("vista", "modo", vistaModo);
+    }
+
     private void ponerVista(String modo, String k) {
         if (geoAntesDeTex != null) { // venía de ver una textura plana: vuelve el modelo
             com.jme3.scene.Spatial plano = geo;
@@ -1616,13 +1678,17 @@ public final class Motor extends SimpleApplication {
                 case "guardar" -> guardarJ3m(o.get("archivo").getAsString(), o.has("nombre") ? o.get("nombre").getAsString() : "");
                 case "tiempo" -> relojShader.fijo = o.has("t") && !o.get("t").isJsonNull() ? o.get("t").getAsFloat() : null;
                 case "info" -> evento("info", "texto", infoModelo());
-                case "vista" -> ponerVista(o.get("modo").getAsString(), o.has("k") ? o.get("k").getAsString() : "");
+                case "vista" -> {
+                    if (o.has("def")) verNodo(o.get("def").getAsString(), o.get("ver").getAsInt(), o.get("nombre").getAsString());
+                    else ponerVista(o.get("modo").getAsString(), o.has("k") ? o.get("k").getAsString() : "");
+                }
                 case "codigo" -> evento("codigo", "texto", codigoCompilado(o.has("cual") ? o.get("cual").getAsString() : "frag"));
                 case "superponer" -> { // {"dir": carpeta | null, "archivos": [...]}: chimu taller vs REV | off
                     List<String> as = new ArrayList<>();
                     if (o.has("archivos")) for (var x : o.getAsJsonArray("archivos")) as.add(x.getAsString());
                     superponer(o.has("dir") && !o.get("dir").isJsonNull() ? Path.of(o.get("dir").getAsString()) : null, as);
                 }
+                case "compilar" -> compilarAparte(o.get("def").getAsString()); // chimu taller node check
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }

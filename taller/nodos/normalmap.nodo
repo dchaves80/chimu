@@ -1,0 +1,13 @@
+name: Normal map
+about: Reads a normal map (read linear) where the UV says and gives the normal in tangent space, for Surface's normal. Strength 0 is flat, 1 as painted, more to deepen it. directX 1 for a DirectX-style map (green upside down; jME's PBRLighting takes that by default), 0 for OpenGL style (Blender). The model needs tangents.
+group: Knobs
+param texture image linear
+in vec2 uv = UV
+in float strength = 1
+in float directX = 0
+out vec3 normal
+code
+vec3 n = texture2D(image, uv).xyz * 2.0 - 1.0;
+if (directX > 0.5) n.y = -n.y;
+n.xy *= strength;
+normal = normalize(n);

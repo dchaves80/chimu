@@ -55,6 +55,9 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|off
                                   a check view over the material (it does not touch it)
   chimu taller view tex KNOB      that texture flat, as the shader gets it, with its edge reading around it
+  chimu taller view node ID[.OUTPUT]   what comes out of a node of the open graph, big on the model (its small
+                                  view, without light): «view node n3» its first output, «view node n4.u» that
+                                  one. It follows the graph and the knobs as they change; «view off» goes back
   chimu taller code [vert|frag]   the shader as compiled: #imports inside, the defines on, the GLSL version
   chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
                                   A comment in the .j3md gives a number its range and step for the slider:
@@ -90,11 +93,21 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
 
 Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
   chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
-  chimu taller graphs             the graphs of the module · graph new NAME · graph open NAME
+  chimu taller graphs             the graphs of the module · graph new NAME [--surface] · graph open NAME
+  Two outputs, one per graph:
+    Output    the material shines by itself, no light (a gem, a hologram): color, alpha, glow
+    Surface   the lights light it, the same light as jME's PBRLighting (a wall, a floor, metal): color (albedo),
+              normal (tangent space, from a Normal map), roughness, metallic, occlusion, emission, alpha, glow.
+              It takes jME's lights (LightMode SinglePassAndImageBased); «chimu taller light» shows which reach it.
+    «graph new Muro --surface» starts with Surface; «node add surface» in a graph with Output swaps it in its
+    place (and «node add output» back): the wires to inputs both have stay, the others are said.
   chimu taller graph from MatDefs/X.j3md [NAME]   a hand-written material as ONE node of a new graph (NAME:
                                   XGrafo): its knobs, vertex code, defines and Glow; then wire nodes around it
   chimu taller graph              the open graph: its nodes, values, wires (← from) and knobs
-  chimu taller node add TYPE [--knob NAME] [--at X Y]     prints its id (n2, n3…)
+  chimu taller node add TYPE [--knob NAME] [--name "NAME"] [--at X Y]   prints its id (n2, n3…); it lands in a
+                                  free spot. Example: chimu taller node add mix --name "Humedad de la base"
+  chimu taller node name ID "NAME"   what that node is in this graph (no NAME: without it). It shows in the
+                                  editor («Humedad de la base · Mix»), in «chimu taller graph» and in the code
   chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
   chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME · node move ID X Y
   chimu taller node code ID [--file F | --reset]          see or replace a node's own GLSL code
@@ -113,8 +126,45 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
       float hash(vec2 p) { … }
       code                             the body: reads the inputs and params, writes every output
       color = …;
+      param texture image linear       a texture of data (a normal map, a height): read linear, not sRGB
   In the code: TIME (seconds), UV, NORMAL and VIEW (normalized, world), POSITION (world). Chimu's own nodes,
   as examples: «chimu taller node code ID» on any node of the graph shows its code.
+  Your own nodes as GLSL functions: a file <module resources>/Nodos/NAME.glsllib; each function with a
+  «// node: NAME» line above it is a node (its params are its sockets). The same file is #import-ed by
+  hand-written shaders, so one function serves both. Read live: change the file and the graph recompiles.
+      // node: Mojar                   the node's name (or «// nodo:»)
+      // group: Agua                   optional: its group in the palette (default: Mine)
+      // Darkens and smooths a porous surface.        the lines after: what it does
+      void mojar(
+          in  vec3  color,             // the dry color = 0.6 0.35 0.25
+          in  float altura,            // 0 = the deepest [0..1] = 1
+          in  float mojado,            // how wet [0..1] = 0.8 · knob
+          in  sampler2D alturas,       // the height map · linear
+          out vec3  colorMojado,
+          out float pelicula           // where water stayed
+      ) { … }
+    Per param, its comment: what it is; «[a..b]» its range (the slider); «= VALUE» its value with no wire (the
+    last «=»; UV, NORMAL, VIEW, POSITION or TIME also work); «· knob» it becomes a knob of the material when
+    nothing is wired to it; «· linear» a texture of data. in: float, int, bool, vec2/3/4, sampler2D,
+    samplerCube; out: the outputs. A function that returns a value adds an output «result».
+    A sampler2D input takes a Texture node's «map» output (or becomes a texture knob if nothing is wired).
+  chimu taller nodes --mine       only the project's own nodes, in detail: file:line, sockets, notes, values
+  chimu taller node new NAME [--group G]   a new function node from a template, in Nodos/G.glsllib (or
+                                  NAME.glsllib); prints file:line. Example: chimu taller node new Mojar --group Agua
+  chimu taller node check NAME    compiles that node alone (the material is untouched): «it compiles» or the
+                                  error at file:line in its own file
+  chimu taller node show NAME [OUTPUT] [--force]   a small graph to see one node: it, knobs for its inputs, and
+                                  OUTPUT (or its first) to the color. Unsaved; --force if the open graph has changes
+  If a node's file changes and a wire's socket is gone, the wire stays but is not used: «chimu taller graph»
+  and the state say WARNING with which.
+  The model's data, as nodes of the group Inputs (the vertex shader passes them only to the graphs):
+    Vertex color (rgb, alpha, r, g, b) · UV2 (uv, u, v) · Tangent (tangent, side: −1 where the texture is
+    mirrored) · Normal map (normal, for Surface; directX 1 for a DirectX map, as jME's NormalType −1) ·
+    Object (position and normal in the model's own space) · Camera (dist in meters, screen 0..1, front 1/0) ·
+    World (height: the world's Y, up: 1 a floor, 0 a wall, −1 a ceiling, position, normal).
+    If the graph uses tangents, vertex color or a second UV and the model shown has none, it says WARNING
+    («the graph uses vertex colors (n2) and sphere does not have them») instead of showing black.
+    Output treats what it gets as a color (0.5 shows as sRGB 0.73); «view color.r» shows the raw number.
   chimu taller graph code         the generated shader (the live one, outside the game)
   chimu taller graph save         write the graph and its material into the game
   A graph is a file: <module resources>/MatDefs/NAME.graph.json (next to its .j3md). You can also write one and
@@ -512,7 +562,17 @@ func (a *App) ordenTaller(o orden) string {
 	case "vista":
 		m := strings.ToLower(arg)
 		if m == "" {
-			return "error: view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|tex KNOB|off"
+			return "error: view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|tex KNOB|node ID[.OUTPUT]|off"
+		}
+		if m == "node" || m == "nodo" {
+			if len(args) < 3 {
+				return "error: view node ID[.OUTPUT] (chimu taller graph lists them)"
+			}
+			if err := a.mandarVerNodo(args[2]); err != nil {
+				return "error: " + err.Error()
+			}
+			t.anotar(actor + ": view → node " + t.verNodo)
+			break
 		}
 		o := map[string]any{"cmd": "vista", "modo": m}
 		if m == "tex" {
@@ -776,6 +836,9 @@ func (a *App) estadoTaller() string {
 			fmt.Fprintf(&b, "  › %s\n", t.codigo)
 		}
 	}
+	for _, x := range append(append([]string{}, t.gr.avisos...), t.gr.faltan...) { // un cable sin enchufe; un dato que el modelo no trae
+		fmt.Fprintf(&b, "WARNING graph: %s\n", x)
+	}
 	fmt.Fprintf(&b, "model: %s\n", modeloCLI(t.modelo))
 	bl := "off"
 	if t.bloomSi {
@@ -958,7 +1021,11 @@ func (a *App) listaTaller(que, filtro string) string {
 			fmt.Fprintf(&b, "hand-written materials (graph from J3MD makes one a node): %s\n", strings.Join(ms, ", "))
 		}
 	case "nodos":
-		b.WriteString(t.textoNodos())
+		mios := strings.Contains(filtro, "--mine") || strings.Contains(filtro, "--propios")
+		b.WriteString(t.textoNodos(mios))
+		if mios && !strings.Contains(b.String(), "\n") {
+			b.WriteString("No nodes of your own yet. «chimu taller node new NAME» writes one (Nodos/NAME.glsllib in the module's resources).")
+		}
 	case "modelos":
 		if !t.lm.leidos {
 			t.lm.todos, t.lm.leidos = modelosDe(t.mod, t.raiz), true

@@ -225,11 +225,18 @@ func vertMano(src, visto string) string {
 	tc := falta("varying vec2 texCoord;", "texCoord")
 	falta("varying vec3 wNormal;", "wNormal")
 	falta("varying vec3 wPosition;", "wPosition")
+	falta("attribute vec4 inTangent;", "inTangent")
+	tg := falta("varying vec4 wTangent;", "wTangent")
+	b.WriteString(atributosDeMalla + varyingsDeMalla) // los de los nodos Vertex color, UV2, Object (el código a mano no los tiene)
 	b.WriteString("void main() {\n    chimuManoVert();\n")
 	if tc {
 		b.WriteString("    texCoord = inTexCoord;\n")
 	}
-	b.WriteString("    wPosition = (g_WorldMatrix * vec4(inPosition, 1.0)).xyz;\n    wNormal = (g_WorldMatrix * vec4(inNormal, 0.0)).xyz;\n}\n")
+	if tg {
+		b.WriteString("    wTangent = vec4((g_WorldMatrix * vec4(inTangent.xyz, 0.0)).xyz, inTangent.w);\n")
+	}
+	b.WriteString("    wPosition = (g_WorldMatrix * vec4(inPosition, 1.0)).xyz;\n    wNormal = (g_WorldMatrix * vec4(inNormal, 0.0)).xyz;\n")
+	b.WriteString(escribirDeMalla + "}\n")
 	return b.String()
 }
 

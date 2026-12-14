@@ -1,0 +1,10 @@
+name: UV2
+about: The model's second texture coordinates (a lightmap, a second layer). Zero if the model has none: the lab says so.
+group: Inputs
+out vec2 uv
+out float u
+out float v
+code
+uv = chimuUV2;
+u = chimuUV2.x;
+v = chimuUV2.y;

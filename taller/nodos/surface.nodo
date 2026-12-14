@@ -1,0 +1,12 @@
+name: Surface
+about: A surface the lights light, with the same light as jME's PBRLighting (so it looks the same in the lab and in the game). Color is the albedo; normal comes in tangent space (from a Normal map: 0 0 1 is flat); roughness 0 mirror, 1 matte; metallic 0 or 1; occlusion darkens what the environment lights; emission shines by itself; glow is what the bloom makes shine. A graph has one Output or one Surface.
+group: Output
+in vec3 color = 1
+in vec3 normal = 0 0 1
+in float roughness = 0.5
+in float metallic = 0
+in float occlusion = 1
+in vec3 emission = 0
+in float alpha = 1
+in vec3 glow = 0
+code

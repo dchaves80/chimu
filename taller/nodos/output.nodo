@@ -1,5 +1,5 @@
 name: Output
-about: What the material shows. Color is what you see; glow is what the bloom makes shine.
+about: What the material shows, with no light: it shines by itself (a gem, a hologram). Color is what you see; glow is what the bloom makes shine. For a surface the lights light (a wall, a floor, metal), use Surface instead.
 group: Output
 in vec3 color = 1
 in float alpha = 1
