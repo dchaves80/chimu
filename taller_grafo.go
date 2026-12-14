@@ -7,6 +7,7 @@ package main
 
 import (
 	"crypto/sha1"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +15,32 @@ import (
 	"strconv"
 	"strings"
 )
+
+// Los grafos de ejemplo que vienen con Chimu (taller/ejemplos): se abren en cualquier proyecto, como uno nuevo.
+//
+//go:embed taller/ejemplos/*.graph.json
+var ejemplosGrafo embed.FS
+
+func ejemplosDeGrafo() []string {
+	var out []string
+	ms, _ := ejemplosGrafo.ReadDir("taller/ejemplos")
+	for _, m := range ms {
+		out = append(out, strings.TrimSuffix(m.Name(), ".graph.json"))
+	}
+	return out
+}
+
+func leerEjemplo(nombre string) (*Grafo, error) {
+	b, err := ejemplosGrafo.ReadFile("taller/ejemplos/" + nombre + ".graph.json")
+	if err != nil {
+		return nil, err
+	}
+	var g Grafo
+	if err := json.Unmarshal(b, &g); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
 
 type estadoGrafo struct {
 	g       *Grafo
@@ -82,7 +109,11 @@ func (a *App) abrirGrafo(nombre string, nuevo bool) error {
 	} else {
 		var err error
 		if g, err = leerGrafo(t.archivoGrafo(nombre)); err != nil {
-			return fmt.Errorf("no graph «%s» in the project (chimu taller graphs)", nombre)
+			if g, err = leerEjemplo(nombre); err != nil { // uno de los ejemplos de Chimu: entra al proyecto como nuevo
+				return fmt.Errorf("no graph «%s» in the project nor among Chimu's examples (chimu taller graphs)", nombre)
+			}
+			nuevo = true
+			t.anotar(t.yo() + ": example " + nombre + " (from Chimu) → this project, not saved yet")
 		}
 	}
 	t.gr = estadoGrafo{g: g, tipos: t.gr.tipos, sucio: nuevo}

@@ -1,0 +1,175 @@
+{
+  "name": "Holograma",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "output",
+      "x": 1180,
+      "y": 260
+    },
+    {
+      "id": "n2",
+      "type": "facing",
+      "x": 20,
+      "y": 20
+    },
+    {
+      "id": "n3",
+      "type": "uv",
+      "x": 20,
+      "y": 140
+    },
+    {
+      "id": "n4",
+      "type": "noise",
+      "x": 20,
+      "y": 300,
+      "values": {
+        "scale": "140"
+      }
+    },
+    {
+      "id": "n5",
+      "type": "formula",
+      "x": 260,
+      "y": 100,
+      "code": "// el tono del arcoíris: cambia con el ángulo de la mirada (a), a lo ancho (b) y con un grano fino (c)\nresult = a * 2.2 + b * 1.1 + c * 0.06;"
+    },
+    {
+      "id": "n6",
+      "type": "rainbow",
+      "x": 500,
+      "y": 100,
+      "values": {
+        "brightness": "0.9",
+        "saturation": "1.0"
+      }
+    },
+    {
+      "id": "n7",
+      "type": "stripes",
+      "x": 260,
+      "y": 330,
+      "values": {
+        "count": "160"
+      }
+    },
+    {
+      "id": "n8",
+      "type": "formula",
+      "x": 500,
+      "y": 330,
+      "code": "// cuánto arcoíris deja ver cada rayita: entre las rayas, el metal\nresult = 0.2 + 0.7 * a;"
+    },
+    {
+      "id": "n9",
+      "type": "color",
+      "x": 500,
+      "y": 520,
+      "knob": "Plata",
+      "values": {
+        "value": "#7d828f"
+      }
+    },
+    {
+      "id": "n10",
+      "type": "mix",
+      "x": 740,
+      "y": 300
+    },
+    {
+      "id": "n11",
+      "type": "code",
+      "x": 740,
+      "y": 60,
+      "values": {
+        "t": "1.0"
+      },
+      "code": "// el dibujo del holograma: un sello con una estrella, en una capa \"más adentro\"\n// que se corre con la mirada (t: cuánta profundidad), así parece 3D\nvec2 p = UV - 0.5 + VIEW.xy * 0.18 * t;\nfloat r = length(p);\nfloat anillo = 1.0 - smoothstep(0.0, 0.012, abs(r - 0.3));\nanillo += 1.0 - smoothstep(0.0, 0.008, abs(r - 0.26));\nfloat estrella = 1.0 - smoothstep(0.0, 0.01, r - (0.15 + 0.06 * cos(atan(p.y, p.x) * 5.0)));\nresult = a * clamp(anillo + estrella, 0.0, 1.0) * 1.4;"
+    },
+    {
+      "id": "n12",
+      "type": "add",
+      "x": 960,
+      "y": 200
+    },
+    {
+      "id": "n13",
+      "type": "number",
+      "x": 740,
+      "y": 520,
+      "knob": "Brillo",
+      "values": {
+        "value": "0.35"
+      }
+    },
+    {
+      "id": "n14",
+      "type": "multiply",
+      "x": 960,
+      "y": 420
+    }
+  ],
+  "wires": [
+    {
+      "from": "n2.result",
+      "to": "n5.a"
+    },
+    {
+      "from": "n3.u",
+      "to": "n5.b"
+    },
+    {
+      "from": "n4.result",
+      "to": "n5.c"
+    },
+    {
+      "from": "n7.result",
+      "to": "n8.a"
+    },
+    {
+      "from": "n9.rgb",
+      "to": "n10.a"
+    },
+    {
+      "from": "n6.rgb",
+      "to": "n10.b"
+    },
+    {
+      "from": "n8.result",
+      "to": "n10.t"
+    },
+    {
+      "from": "n6.rgb",
+      "to": "n11.a"
+    },
+    {
+      "from": "n10.result",
+      "to": "n12.a"
+    },
+    {
+      "from": "n11.result",
+      "to": "n12.b"
+    },
+    {
+      "from": "n12.result",
+      "to": "n1.color"
+    },
+    {
+      "from": "n11.result",
+      "to": "n14.a"
+    },
+    {
+      "from": "n13.result",
+      "to": "n14.b"
+    },
+    {
+      "from": "n14.result",
+      "to": "n1.glow"
+    },
+    {
+      "from": "n5.result",
+      "to": "n6.hue"
+    }
+  ]
+}

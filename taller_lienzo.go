@@ -197,6 +197,17 @@ func (a *App) sinGrafo(r rl.Rectangle) {
 		y += 32
 	}
 	y += 10
+	a.fUIc.Texto("EXAMPLES FROM CHIMU", x, y, tenue)
+	y += 28
+	for _, gn := range ejemplosDeGrafo() {
+		if a.chipTaller(x, y, 300, "✦ "+gn, false, cianNeon) {
+			if err := a.abrirGrafo(gn, false); err != nil {
+				t.anotar("ERROR " + err.Error())
+			}
+		}
+		y += 32
+	}
+	y += 10
 	if lz.nombre == nil {
 		if a.chipTaller(x, y, 300, "+ NEW GRAPH", false, verdeUI) {
 			s := ""

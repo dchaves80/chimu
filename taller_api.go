@@ -619,8 +619,9 @@ func (a *App) listaTaller(que, filtro string) string {
 	case "grafos":
 		gs := t.grafosDe()
 		if len(gs) == 0 {
-			b.WriteString("No graphs in this module yet: chimu taller graph new NAME")
+			b.WriteString("No graphs in this module yet: chimu taller graph new NAME\n")
 		}
+
 		for _, g := range gs {
 			marca := "  "
 			if t.gr.g != nil && t.gr.g.Nombre == g {
@@ -628,6 +629,7 @@ func (a *App) listaTaller(que, filtro string) string {
 			}
 			fmt.Fprintf(&b, "%s%s\n", marca, g)
 		}
+		fmt.Fprintf(&b, "examples from Chimu (graph open NAME brings one in): %s\n", strings.Join(ejemplosDeGrafo(), ", "))
 	case "nodos":
 		b.WriteString(t.textoNodos())
 	case "modelos":

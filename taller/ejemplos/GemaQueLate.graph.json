@@ -1,0 +1,95 @@
+{
+  "name": "GemaQueLate",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "output",
+      "x": 700,
+      "y": 190
+    },
+    {
+      "id": "n2",
+      "type": "color",
+      "x": 20,
+      "y": 20,
+      "knob": "Tinte",
+      "values": {
+        "value": "#d850f0"
+      }
+    },
+    {
+      "id": "n3",
+      "type": "pulse",
+      "x": 20,
+      "y": 190
+    },
+    {
+      "id": "n4",
+      "type": "multiply",
+      "x": 250,
+      "y": 40
+    },
+    {
+      "id": "n5",
+      "type": "fresnel",
+      "x": 250,
+      "y": 230
+    },
+    {
+      "id": "n6",
+      "type": "add",
+      "x": 480,
+      "y": 90
+    },
+    {
+      "id": "n7",
+      "type": "number",
+      "x": 20,
+      "y": 380,
+      "knob": "Brillo",
+      "values": {
+        "value": "1.5"
+      }
+    },
+    {
+      "id": "n8",
+      "type": "multiply",
+      "x": 480,
+      "y": 300
+    }
+  ],
+  "wires": [
+    {
+      "from": "n2.rgb",
+      "to": "n4.a"
+    },
+    {
+      "from": "n3.result",
+      "to": "n4.b"
+    },
+    {
+      "from": "n4.result",
+      "to": "n6.a"
+    },
+    {
+      "from": "n5.result",
+      "to": "n6.b"
+    },
+    {
+      "from": "n6.result",
+      "to": "n1.color"
+    },
+    {
+      "from": "n4.result",
+      "to": "n8.a"
+    },
+    {
+      "from": "n7.result",
+      "to": "n8.b"
+    },
+    {
+      "from": "n8.result",
+      "to": "n1.glow"
+    }
+  ]
+}
