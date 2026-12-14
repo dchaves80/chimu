@@ -44,6 +44,9 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
   chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
                                   A knob bound to the game's JSON is saved there, unless --try
+  chimu taller knob TEX [PATH] [--wrap repeat|clamp|mirror|U/V] [--filter nearest|linear|trilinear] [--aniso 1-16]
+                                  how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
+                                  only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH)
   chimu taller light studio|dark|lamp|torch|sun     bloom on|off     rotate on|off
   chimu taller camera YAW PITCH [DIST]              degrees and meters, around the model
   chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one)
@@ -278,16 +281,45 @@ func (a *App) ordenTaller(o orden) string {
 		}
 		var vs []string
 		probar := false
-		for _, x := range args[2:] {
-			if x == "--try" || x == "--probar" {
+		op := map[string]string{} // --wrap, --filter, --aniso: cómo se lee una textura
+		for i := 2; i < len(args); i++ {
+			x := args[i]
+			switch {
+			case x == "--try" || x == "--probar":
 				probar = true
-			} else {
+			case x == "--wrap" || x == "--filter" || x == "--aniso":
+				if i+1 >= len(args) {
+					return "error: " + x + " needs a value (chimu taller --help)"
+				}
+				op[x], i = args[i+1], i+1
+			default:
 				vs = append(vs, x)
 			}
 		}
 		v := strings.Join(vs, " ")
 		if len(vs) == 0 {
 			v = p.Def
+		}
+		if p.Tipo == "Texture2D" {
+			l := leerLectura(p.V) // la textura nueva se lee como la anterior, salvo lo que se pida
+			if len(vs) > 0 {
+				if n := leerLectura(v); n.Valor() != n.Ruta { // vino con sus palabras (WrapRepeat …)
+					l = n
+				} else {
+					l.Ruta = n.Ruta
+				}
+			} else if len(op) == 0 {
+				l = leerLectura(p.Def)
+			}
+			if err := l.conOpciones(op["--wrap"], op["--filter"], op["--aniso"]); err != nil {
+				return "error: " + err.Error()
+			}
+			if l.Ruta == "" && len(op) > 0 {
+				return "error: «" + p.K + "» has no texture yet: give its path too"
+			}
+			v = l.Valor()
+		} else if len(op) > 0 {
+			return "error: --wrap, --filter and --aniso are for texture knobs"
 		}
 		if probar { // a prueba: no se guarda en el JSON ligado
 			t.noGuardar = true
@@ -573,6 +605,9 @@ func (a *App) estadoTaller() string {
 		}
 		if p.Def != "" && p.Def != p.V {
 			extra += "  (default " + p.Def + ")"
+		}
+		if p.Tipo == "Texture2D" && p.V != "" {
+			v = textoTextura(p.V)
 		}
 		fmt.Fprintf(&b, "  %-18s %-10s %s%s\n", p.K, strings.ToLower(p.Texto), v, extra)
 	}

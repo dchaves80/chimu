@@ -388,6 +388,8 @@ public final class Motor extends SimpleApplication {
         rootNode.attachChild(geo);
         modelo = nombre;
         evento("modelo", "nombre", nombre, "radio", Math.round(radio * 1000) / 1000.0, "geometrias", contarGeometrias(geo));
+        rangoUV = medirUV(geo);
+        avisarLectura(null);
         if (mat != null) {
             try { precompilar(mat); }
             catch (Exception ex) { fallo(ex, material); } // un modelo sin lo que el shader pide (UV, tangentes…)
@@ -438,7 +440,7 @@ public final class Motor extends SimpleApplication {
             fallo(ex, deseado);
             return;
         }
-        probar(nuevo);
+        if (probar(nuevo)) avisarLectura(null);
     }
 
     /**
@@ -749,7 +751,11 @@ public final class Motor extends SimpleApplication {
             for (MatParam p : mat.getParams()) {
                 if (nuevo.getMaterialDef().getMaterialParam(p.getName()) == null) continue; // la perilla ya no está
                 Object v = p.getValue();
-                if (v instanceof com.jme3.texture.Texture tx && tx.getKey() instanceof com.jme3.asset.TextureKey tk) v = assetManager.loadTexture(tk);
+                if (v instanceof com.jme3.texture.Texture tx && tx.getKey() instanceof com.jme3.asset.TextureKey tk) {
+                    com.jme3.texture.Texture otra = assetManager.loadTexture(tk);
+                    Lectura.de(Lectura.texto(tx) + "x").aplicar(otra); // la textura vuelve a leerse como estaba (borde, filtro)
+                    v = otra;
+                }
                 nuevo.setParam(p.getName(), p.getVarType(), v);
             }
         } catch (Exception ex) {
@@ -843,6 +849,69 @@ public final class Motor extends SimpleApplication {
                 declaradas(mat.getMaterialDef()).stream().anyMatch(d -> d.nombre().equals(k) && d.texto().equals("Color")));
     }
 
+    /**
+     * Cómo se lee una textura (req002): borde, filtro y anisotropía. Viaja en el valor de la perilla, delante de la ruta,
+     * con las palabras de un .j3m de jME: «WrapRepeat MinTrilinear Aniso8 texturas/x.png». Sin palabras: lo de jME
+     * (estirar el borde, trilinear). Por eje: WrapRepeat_S, WrapEdgeClamp_T…
+     */
+    static final class Lectura {
+        String ruta = "";
+        com.jme3.texture.Texture.WrapMode s, t;
+        com.jme3.texture.Texture.MinFilter min;
+        com.jme3.texture.Texture.MagFilter mag;
+        int aniso;
+
+        static Lectura de(String v) {
+            Lectura l = new Lectura();
+            String[] ps = v.trim().split("\\s+");
+            int i = 0;
+            for (; i < ps.length - 1; i++) {
+                String w = ps[i];
+                if (w.startsWith("Wrap")) {
+                    String eje = w.endsWith("_S") ? "S" : w.endsWith("_T") ? "T" : "";
+                    String modo = w.substring(4, w.length() - (eje.isEmpty() ? 0 : 2));
+                    com.jme3.texture.Texture.WrapMode m = com.jme3.texture.Texture.WrapMode.valueOf(modo);
+                    if (!eje.equals("T")) l.s = m;
+                    if (!eje.equals("S")) l.t = m;
+                } else if (w.startsWith("Min")) {
+                    l.min = com.jme3.texture.Texture.MinFilter.valueOf(w.substring(3));
+                } else if (w.startsWith("Mag")) {
+                    l.mag = com.jme3.texture.Texture.MagFilter.valueOf(w.substring(3));
+                } else if (w.startsWith("Aniso")) {
+                    l.aniso = Integer.parseInt(w.substring(5));
+                } else break;
+            }
+            l.ruta = String.join(" ", java.util.Arrays.copyOfRange(ps, i, ps.length));
+            return l;
+        }
+
+        void aplicar(com.jme3.texture.Texture tx) {
+            if (s != null) tx.setWrap(com.jme3.texture.Texture.WrapAxis.S, s);
+            if (t != null) tx.setWrap(com.jme3.texture.Texture.WrapAxis.T, t);
+            if (min != null) tx.setMinFilter(min);
+            if (mag != null) tx.setMagFilter(mag);
+            if (aniso > 0) tx.setAnisotropicFilter(aniso);
+        }
+
+        /** Las palabras de cómo se lee tx, solo lo que no es lo de jME; con un espacio al final si hay alguna. */
+        static String texto(com.jme3.texture.Texture tx) {
+            StringBuilder b = new StringBuilder();
+            var ws = tx.getWrap(com.jme3.texture.Texture.WrapAxis.S);
+            var wt = tx.getWrap(com.jme3.texture.Texture.WrapAxis.T);
+            var def = com.jme3.texture.Texture.WrapMode.EdgeClamp;
+            if (ws == wt) {
+                if (ws != def) b.append("Wrap").append(ws).append(' ');
+            } else {
+                if (ws != def) b.append("Wrap").append(ws).append("_S ");
+                if (wt != def) b.append("Wrap").append(wt).append("_T ");
+            }
+            if (tx.getMinFilter() != com.jme3.texture.Texture.MinFilter.Trilinear) b.append("Min").append(tx.getMinFilter()).append(' ');
+            if (tx.getMagFilter() != com.jme3.texture.Texture.MagFilter.Bilinear) b.append("Mag").append(tx.getMagFilter()).append(' ');
+            if (tx.getAnisotropicFilter() > 1) b.append("Aniso").append(tx.getAnisotropicFilter()).append(' ');
+            return b.toString();
+        }
+    }
+
     /** El valor como lo ve la persona: los Color en sRGB (#rrggbbaa), los vectores con espacios, la textura por su ruta. */
     static String valorTexto(Object o, String texto) {
         if (o == null) return "";
@@ -854,7 +923,7 @@ public final class Motor extends SimpleApplication {
         if (o instanceof Vector4f v) return v.x + " " + v.y + " " + v.z + " " + v.w;
         if (o instanceof Vector3f v) return v.x + " " + v.y + " " + v.z;
         if (o instanceof Vector2f v) return v.x + " " + v.y;
-        if (o instanceof com.jme3.texture.Texture t) return t.getKey() != null ? t.getKey().getName() : "(generated)";
+        if (o instanceof com.jme3.texture.Texture t) return t.getKey() != null ? Lectura.texto(t) + t.getKey().getName() : "(generated)";
         return String.valueOf(o);
     }
 
@@ -882,6 +951,45 @@ public final class Motor extends SimpleApplication {
             try { ponerParam(m, k, v); } catch (Exception ignored) { }
         }
         evento("param", "k", k, "v", valorDe(k));
+        if (tipo == VarType.Texture2D || (mat.getParam(k) != null && mat.getParam(k).getVarType() == VarType.Texture2D)) avisarLectura(k);
+    }
+
+    /** UV0 del modelo: {umin, umax, vmin, vmax}; null si no tiene. */
+    private float[] rangoUV;
+
+    private static float[] medirUV(com.jme3.scene.Spatial s) {
+        float[] r = {Float.MAX_VALUE, -Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE};
+        boolean hay[] = {false};
+        s.depthFirstTraversal(sp -> {
+            if (!(sp instanceof Geometry g)) return;
+            var vb = g.getMesh().getBuffer(com.jme3.scene.VertexBuffer.Type.TexCoord);
+            if (vb == null || !(vb.getData() instanceof java.nio.FloatBuffer fb)) return;
+            hay[0] = true;
+            for (int i = 0; i + 1 < fb.limit(); i += 2) {
+                float u = fb.get(i), v = fb.get(i + 1);
+                r[0] = Math.min(r[0], u); r[1] = Math.max(r[1], u);
+                r[2] = Math.min(r[2], v); r[3] = Math.max(r[3], v);
+            }
+        });
+        return hay[0] ? r : null;
+    }
+
+    /** Si el UV del modelo sale de 0–1 y una textura estira el borde en ese eje, se va a ver corrida: se avisa (req002). */
+    private void avisarLectura(String solo) {
+        if (mat == null || rangoUV == null) return;
+        boolean fueraU = rangoUV[0] < -0.01f || rangoUV[1] > 1.01f, fueraV = rangoUV[2] < -0.01f || rangoUV[3] > 1.01f;
+        if (!fueraU && !fueraV) return;
+        for (MatParam p : mat.getParams()) {
+            if (solo != null && !p.getName().equals(solo)) continue;
+            if (!(p.getValue() instanceof com.jme3.texture.Texture2D tx)) continue;
+            var clamp = com.jme3.texture.Texture.WrapMode.EdgeClamp;
+            boolean u = fueraU && tx.getWrap(com.jme3.texture.Texture.WrapAxis.S) == clamp;
+            boolean v = fueraV && tx.getWrap(com.jme3.texture.Texture.WrapAxis.T) == clamp;
+            if (!u && !v) continue;
+            evento("aviso", "msg", String.format(java.util.Locale.ROOT,
+                    "WARNING UV0 goes %.1f–%.1f × %.1f–%.1f and %s stretches its edge%s: it will smear (knob %s --wrap repeat)",
+                    rangoUV[0], rangoUV[1], rangoUV[2], rangoUV[3], p.getName(), u && v ? "" : u ? " in U" : " in V", p.getName()));
+        }
     }
 
     private static void ponerParam(Material m, String k, String v) {
@@ -899,7 +1007,13 @@ public final class Motor extends SimpleApplication {
             case Vector4 -> m.setColor(k, color(v));
             case Vector3 -> { float[] f = flotantes(v, 3); m.setVector3(k, new Vector3f(f[0], f[1], f[2])); }
             case Vector2 -> { float[] f = flotantes(v, 2); m.setVector2(k, new Vector2f(f[0], f[1])); }
-            case Texture2D -> { m.setTexture(k, ASSETS.loadTexture(v)); usada(v); }
+            case Texture2D -> {
+                Lectura l = Lectura.de(v);
+                com.jme3.texture.Texture tx = ASSETS.loadTexture(l.ruta);
+                l.aplicar(tx);
+                m.setTexture(k, tx);
+                usada(l.ruta);
+            }
             default -> throw new IllegalArgumentException("todavía no sé poner una perilla de tipo " + t + " («" + k + "»)");
         }
     }

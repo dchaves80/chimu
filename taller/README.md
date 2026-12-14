@@ -121,6 +121,9 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 
 **Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
 
+### Pedidos de los equipos
+- [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. Falta: guardar y abrir un `.j3m`.
+
 ### Etapa 4 · Comparar
 - Variantes una al lado de la otra (mismo modelo, otras perillas o shaders), o A/B con una tecla.
 - El mismo material sobre varias formas a la vez.

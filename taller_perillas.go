@@ -483,13 +483,50 @@ func (a *App) muestraColor(p *Perilla, r rl.Rectangle, clic bool) {
 func (a *App) cajaTextura(p *Perilla, r rl.Rectangle, clic bool) {
 	e := &a.tal.per
 	chaflan(r.X, r.Y, r.Width, r.Height, 4, rl.Color{14, 8, 22, 255}, rl.Color{0xb0, 0x6c, 0xff, 90})
-	s := p.valor()
+	l := leerLectura(p.valor())
+	s := l.Ruta
 	c := textoUI
 	if s == "" {
 		s, c = "none", tenue
 	}
-	a.fUIc.Texto(recortar(a.fUIc, s, r.Width-34), r.X+8, r.Y+2, c)
-	a.fUIc.Texto("▾", r.X+r.Width-20, r.Y+2, tenue)
+	// cómo se lee: dos botones chicos a la derecha (borde y filtro); un clic pasa al siguiente
+	fin := r.X + r.Width
+	if l.Ruta != "" {
+		mouse := rl.GetMousePosition()
+		sigW := map[string]string{"clamp": "repeat", "repeat": "mirror", "mirror": "clamp"}
+		sigF := map[string]string{"trilinear": "linear", "linear": "nearest", "nearest": "trilinear"}
+		w := wrapHumano[l.WrapU]
+		if l.WrapU != l.WrapV {
+			w = "u/v"
+		}
+		for _, b := range []struct{ txt, op, sig string }{{l.Filtro(), "f", sigF[l.Filtro()]}, {w, "w", sigW[w]}} {
+			bw := a.fUIc.Medir(b.txt) + 12
+			fin -= bw + 4
+			br := rl.Rectangle{X: fin, Y: r.Y + 3, Width: bw, Height: r.Height - 6}
+			enc := rl.CheckCollisionPointRec(mouse, br)
+			fondo := rl.Color{30, 18, 48, 255}
+			if enc {
+				fondo = rl.Color{0x6c, 0x3c, 0xb0, 200}
+			}
+			chaflan(br.X, br.Y, br.Width, br.Height, 3, fondo, rl.Color{0xb0, 0x6c, 0xff, 120})
+			a.fUIc.Texto(b.txt, br.X+6, br.Y, textoUI)
+			if enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+				n := l
+				if b.op == "w" {
+					if b.sig == "" {
+						b.sig = "clamp"
+					}
+					n.conOpciones(b.sig, "", "")
+				} else {
+					n.conOpciones("", b.sig, "")
+				}
+				a.tallerParam(p.K, n.Valor(), true)
+				return
+			}
+		}
+	}
+	a.fUIc.Texto(recortar(a.fUIc, s, fin-r.X-34), r.X+8, r.Y+2, c)
+	a.fUIc.Texto("▾", fin-20, r.Y+2, tenue)
 	if clic {
 		e.editK = ""
 		if e.popK == p.K {
@@ -591,14 +628,16 @@ func (a *App) dibujarSelector() {
 			if tx == "" {
 				s, c = "none", tenue
 			}
-			if tx == p.valor() {
+			if tx == leerLectura(p.valor()).Ruta {
 				rl.DrawRectangleRec(fila, rl.Color{0x6c, 0x3c, 0xb0, 160})
 			} else if enc {
 				rl.DrawRectangleRec(fila, rl.Color{0x6c, 0x3c, 0xb0, 70})
 			}
 			a.fUIc.Texto(recortar(a.fUIc, s, fila.Width-12), fila.X+6, fila.Y+2, c)
 			if enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
-				a.tallerParam(p.K, tx, false)
+				l := leerLectura(p.V) // la imagen nueva se lee como la anterior
+				l.Ruta = tx
+				a.tallerParam(p.K, l.Valor(), false)
 				a.cerrarSelector()
 			}
 		}
