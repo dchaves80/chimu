@@ -395,6 +395,7 @@ func (a *App) cerrarTaller() {
 	if t == nil {
 		return
 	}
+	a.guardarSesionYa() // lo último que se cambió, aunque haya sido recién
 	a.tal, a.vistaTal = nil, false
 	a.vencerEsperas(t, "the lab was closed")
 	if t.vsDir != "" {

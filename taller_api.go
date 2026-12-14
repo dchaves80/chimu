@@ -725,6 +725,7 @@ func (a *App) marcaTaller(t *Taller, id int64) {
 	if p == nil {
 		return
 	}
+	defer a.guardarSesionYa() // la orden ya está hecha: queda en la sesión antes de contestar
 	delete(t.pend, id)
 	if t.envios != p.envios { // después de la orden se mandó algo más (las perillas de un JSON): otra vuelta
 		t.nMarca++

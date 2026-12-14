@@ -83,10 +83,18 @@ func (t *Taller) sesionAhora() sesionTaller {
 	return s
 }
 
-// guardarSesion: una vez por segundo como mucho, y solo si cambió algo (y ya se volvió a la sesión anterior).
+// guardarSesion: cada cuadro, una vez por segundo como mucho, y solo si cambió algo (y ya se volvió a la sesión
+// anterior). Al contestar una orden y al cerrar el taller se guarda en el acto (guardarSesionYa): si no, cerrar
+// enseguida de un cambio volvía, al abrir, a como estaba antes (lo vio Shaders, de demo-shaders).
 func (a *App) guardarSesion() {
+	if t := a.tal; t != nil && time.Since(t.sesionCuando) >= time.Second {
+		a.guardarSesionYa()
+	}
+}
+
+func (a *App) guardarSesionYa() {
 	t := a.tal
-	if t == nil || t.estado != "listo" || !t.sesionLista || t.raiz == "" || t.vs != "" || time.Since(t.sesionCuando) < time.Second {
+	if t == nil || t.estado != "listo" || !t.sesionLista || t.raiz == "" || t.vs != "" {
 		return
 	}
 	t.sesionCuando = time.Now()
