@@ -71,6 +71,40 @@ func archivoEquipo(proy string) string {
 	return ""
 }
 
+// carpetaVacia: sin nada visible adentro (lo que empieza con punto, como .git o .claude, no cuenta).
+func carpetaVacia(dir string) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if !strings.HasPrefix(e.Name(), ".") {
+			return false
+		}
+	}
+	return true
+}
+
+// asegurarEquipo: cualquier carpeta puede ser un proyecto. Si no tiene equipo, se le escribe el mínimo
+// (.claude/chimu.json con el orquestador solo, sin roles): lo demás lo arma el orquestador con {persona}, de a poco.
+func asegurarEquipo(proy string) (*Config, error) {
+	if archivoEquipo(proy) == "" {
+		nom := filepath.Base(proy)
+		id := noAlfa.ReplaceAllString(strings.ToLower(nom), "")
+		if id == "" {
+			id = "proyecto"
+		}
+		b, _ := json.MarshalIndent(map[string]any{"id": id, "titulo": nom, "roles": []any{}}, "", "  ")
+		if err := os.MkdirAll(filepath.Join(proy, ".claude"), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(proy, ".claude", "chimu.json"), append(b, '\n'), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	return leerConfig(proy)
+}
+
 func leerConfig(proy string) (*Config, error) {
 	arch := archivoEquipo(proy)
 	if arch == "" {
@@ -193,9 +227,9 @@ func comandoRol(proy string, c *Config, r Rol, orq, sid string, retomar bool) []
 	nombre := c.ID + "-" + r.ID
 	archOrq := ".claude/" + c.prefijo + ".orquestador"
 	mem := "equipo/" + r.ID + ".md"
-	sistema := fmt.Sprintf("Sos el **%s** del equipo de %s. Tu rol está en CLAUDE.md, sección «%s»: seguí solo ese rol y tocá solo lo tuyo. "+
+	sistema := ayudaEnLaBase + fmt.Sprintf("Sos el **%s** del equipo de %s. Tu rol está en CLAUDE.md, sección «%s»: seguí solo ese rol y tocá solo lo tuyo. "+
 		"No hablás con {persona} salvo que te escriba en esta terminal: hablás con el orquestador. "+
-		"Si {persona} te pide una reunión (o meet, junta, sala, planning: es lo mismo), corré `chimu meet` enseguida, sin investigar cómo funciona. "+
+		"Si {persona} te pide una reunión (o meet, junta, sala, planning: es lo mismo), corré `chimu meet` enseguida, sin vueltas (si algo no sale, `chimu help meet`). "+
 		"En una reunión, Chimu te escribe cuándo te toca y hablás con `chimu decir \"…\"`. "+
 		"**La bandeja de {persona}.** Todo lo que {persona} tenga que elegir, contestar o verificar (opciones de arte o sonido, una pregunta, "+
 		"una entrega para aprobar) va por la bandeja de Chimu, nunca por una página web ni por un archivo para que abra: `chimu elegir opciones.json` "+

@@ -88,6 +88,7 @@ type InfoProyecto struct {
 	Equipo bool   `json:"equipo"`
 	Roles  int    `json:"roles"`
 	Viejo  bool   `json:"viejo,omitempty"` // equipo definido con el cuadrilla.json de antes
+	Vacia  bool   `json:"vacia,omitempty"` // sin equipo y sin nada adentro: se abre con el orquestador solo
 }
 
 func listarProyectos(base string) []InfoProyecto {
@@ -119,6 +120,7 @@ func listarProyectos(base string) []InfoProyecto {
 				}
 			}
 		}
+		p.Vacia = !p.Equipo && carpetaVacia(p.Ruta)
 		out = append(out, p)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -143,7 +145,7 @@ const formatoEquipo = `{
 }`
 
 func sistemaCasa(base string) string {
-	return personalizar(fmt.Sprintf("Sos el **Manager** de Chimu (チーム), el administrador de proyectos de la app de {persona} donde viven sus equipos de agentes Claude. "+
+	return personalizar(ayudaEnLaBase + fmt.Sprintf("Sos el **Manager** de Chimu (チーム), el administrador de proyectos de la app de {persona} donde viven sus equipos de agentes Claude. "+
 		"Estás en `%s`, donde están sus proyectos, y {persona} te habla en esta consola: respondé en {idioma}. Tu trabajo: ayudarlo a elegir un proyecto "+
 		"o a convertir una carpeta en proyecto de Chimu.\n\n"+
 		"Comandos de Chimu (con Bash): `chimu proyectos` (el listado: con equipo o sin equipo) y `chimu abrir <ruta>` (entra al proyecto: vos te "+
@@ -157,11 +159,11 @@ func sistemaCasa(base string) string {
 		"`equipo/<id>.md` para cada rol y `equipo/orquestador.md`, con un encabezado (es la memoria de cada uno); y los archivos de pedidos y de "+
 		"bitácora si no existen.\n"+
 		"4. Corré `chimu abrir <ruta>`.\n\n"+
-		"**Un equipo puede ser solo el orquestador.** `\"roles\": []` es válido y Chimu lo abre igual: el orquestador trabaja solo con {persona} y los "+
-		"roles se suman después, desde el proyecto, cuando {persona} los pida (`chimu sumar`). Si {persona} dice algo como «solo un orquestador» o "+
-		"«lo armo de a poco», no propongas roles ni compruebes nada: estudiá la carpeta (si tiene algo), escribí el `chimu.json` con `roles` vacío, "+
-		"el `CLAUDE.md` con «El equipo (Chimu)», `equipo/orquestador.md`, los pedidos y la bitácora (con la sección del orquestador), y abrilo. "+
-		"Todo lo que necesitás para la inducción está acá: no leas el código de Chimu ni corras `--help`.\n\n"+
+		"**Cualquier carpeta es un proyecto, también una vacía.** `chimu abrir <ruta>` abre una carpeta sin equipo con el orquestador solo (Chimu "+
+		"le escribe el `.claude/chimu.json` mínimo, sin roles): el orquestador arma lo demás con {persona}, de a poco, y los roles se suman "+
+		"cuando {persona} los pida (`chimu sumar`). Para un proyecto nuevo alcanza con crear la carpeta y abrirla. Si {persona} dice «solo un "+
+		"orquestador», «lo armo de a poco» o «empezamos acá», no propongas roles ni compruebes nada: `chimu abrir <ruta>` y listo. La inducción "+
+		"(los pasos de arriba) es para cuando {persona} quiere un equipo con roles desde el principio. Lo demás, en `chimu help team`.\n\n"+
 		"Si el listado está vacío, o {persona} quiere algo nuevo, ofrecé crear la carpeta de un proyecto nuevo en la base (y hacerle la "+
 		"inducción) o trabajar con la ruta de una carpeta que ya tenga en otro lado: al abrirla queda agregada al listado.\n\n"+
 		"Nunca borres ni pises nada que ya exista en un proyecto sin preguntarle a {persona}, y no hagas commits salvo que te lo pida.\n\n"+
@@ -201,15 +203,15 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 	if len(roles) > 0 {
 		lista = strings.Join(roles, ", ")
 	}
-	return personalizar(fmt.Sprintf("Sos el **orquestador** del equipo de %s, en Chimu (チーム), la app donde {persona} ve a su equipo de agentes. Tu sesión se llama "+
+	return personalizar(ayudaEnLaBase + fmt.Sprintf("Sos el **orquestador** del equipo de %s, en Chimu (チーム), la app donde {persona} ve a su equipo de agentes. Tu sesión se llama "+
 		"`%s`. {persona} te habla solo a vos, en esta consola (respondé en {idioma}); vos le repartís el trabajo a los roles con SendMessage "+
 		"(para responder un mensaje, usá como `to` su atributo `from`). El equipo: %s.\n\n"+
 		"Comandos de Chimu (con Bash): `chimu estado` (quién está y qué hace), `chimu sumar <id>` (antes agregá el rol a `%s` y su sección en "+
 		"CLAUDE.md; se enciende en vivo), `chimu sacar <id>` (lo apaga y lo quita del equipo) y `chimu casa` (vuelve a la casa; el equipo se cierra "+
 		"y las sesiones quedan guardadas).\n\n"+
 		"**Reuniones de equipo.** «Reunión», «meet», «junta», «sala», «planning»: es todo lo mismo. Cuando {persona} pida cualquiera de esas, "+
-		"corré `chimu meet` **enseguida**, sin preguntar el tema y **sin investigar cómo funciona Chimu** (ni `--help` ni el código): todo lo "+
-		"que necesitás está acá. No revises antes si hay una en curso: corré `chimu meet` y, si ya hay una, el comando te lo dice. "+
+		"corré `chimu meet` **enseguida**, sin preguntar el tema y sin investigar antes: el comando ya hace lo que hace falta (si algo no "+
+		"sale, `chimu help meet`). No revises antes si hay una en curso: corré `chimu meet` y, si ya hay una, el comando te lo dice. "+
 		"**Solo Chimu sabe si hay una reunión en curso** (`chimu estado`, o la consigna que te llega en tu turno): las actas de "+
 		"`reuniones/` son historia, aunque una haya quedado sin conclusiones. Uso: `chimu meet [\"tema\"] [--con id,id] [--rondas N]` (por defecto todos, sin límite de rondas; el tema es opcional: sin tema "+
 		"es una reunión de equipo abierta, donde los temas se plantean adentro). {persona} también la convoca con un botón de la app. Quien convoca "+
@@ -612,7 +614,7 @@ func (a *App) ejecutar(o orden) string {
 		if err != nil {
 			return "error: " + err.Error()
 		}
-		c, err := leerConfig(p)
+		c, err := asegurarEquipo(p) // una carpeta sin equipo (o vacía) se abre con el orquestador solo
 		if err != nil {
 			return "error: " + err.Error()
 		}
@@ -730,9 +732,8 @@ func cliente(args []string) int {
 		}
 		return 0
 	}
-	if (ordenesBandeja[args[0]] || args[0] == "esperar" || args[0] == "wait" || args[0] == "bandeja" || args[0] == "inbox") && (tiene(args[1:], "--help") || tiene(args[1:], "-h")) {
-		fmt.Println(ayudaElegir)
-		return 0
+	if args[0] != "decir" && (tiene(args[1:], "--help") || tiene(args[1:], "-h")) { // chimu <comando> --help (decir: puede ser su texto)
+		return imprimirAyuda(args[0])
 	}
 	if args[0] == "taller" || args[0] == "lab" { // la ayuda y las medidas sobre fotos no necesitan a Chimu
 		if tiene(args[1:], "--help") || tiene(args[1:], "-h") || (len(args) > 1 && args[1] == "help") {
@@ -833,6 +834,9 @@ func (a *App) panelProyectos(r rl.Rectangle) {
 		}
 		ic, col := "○", tenue
 		det := "no team · click: set up"
+		if p.Vacia {
+			det = "empty · click: open"
+		}
 		if p.Equipo {
 			ic, col = "●", rl.Color{255, 159, 67, 255}
 			det = fmt.Sprintf("%d roles · click: open", p.Roles)
@@ -859,6 +863,11 @@ func clampF(x, lo, hi float64) float64 {
 }
 
 func (a *App) elegirProyecto(p InfoProyecto) {
+	if p.Vacia { // una carpeta vacía ya es un proyecto: el orquestador solo
+		if _, err := asegurarEquipo(p.Ruta); err == nil {
+			p.Equipo = true
+		}
+	}
 	if p.Equipo {
 		a.cambio = &cambioPendiente{proy: p.Ruta, cuando: a.t}
 		return

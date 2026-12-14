@@ -106,16 +106,12 @@ func tiene(args []string, flag string) bool {
 
 func main() {
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("usage: chimu                       opens home: the Manager and your projects")
-		fmt.Println("       chimu <project> [--nuevo]   opens a project directly")
-		fmt.Println("       chimu proyectos | estado | abrir <path> | casa | sumar <role> | sacar <role>")
-		fmt.Println("       chimu meet [\"topic\"] [--con id,id] [--rondas N]   team meeting, right away (same as: reunion, junta, sala, planning)")
-		fmt.Println("       chimu decir \"…\" [--a id]  |  chimu pasar          speak, or pass, in the meeting when you have the floor")
-		fmt.Println("       chimu elegir <opciones.json> | preguntar \"…\" | verificar \"…\"   ask the person (waits for the answer; chimu elegir --help)")
-		fmt.Println("       chimu esperar <N> | bandeja                                 wait again for def N · what is waiting in the inbox")
-		fmt.Println("       chimu taller [orden …]                                      the shader lab by command (chimu taller --help)")
-		return
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help" || args[0] == "ayuda") {
+		tema := ""
+		if len(args) > 1 {
+			tema = args[1]
+		}
+		os.Exit(imprimirAyuda(tema))
 	}
 	if len(args) > 0 && args[0] == "--sonda" { // diagnóstico: chimu --sonda <dir> <texto> <programa...>
 		sonda(args[1], args[3:], args[2])
@@ -128,7 +124,7 @@ func main() {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 		p, err := carpetaProyecto(args[0])
 		if err == nil {
-			_, err = leerConfig(p)
+			_, err = asegurarEquipo(p) // una carpeta sin equipo se abre con el orquestador solo
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
