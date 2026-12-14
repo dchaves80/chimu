@@ -103,9 +103,6 @@ public final class Motor extends SimpleApplication {
     /** El radio de lo que se ve: la cámara se acerca y se aleja en proporción. */
     private float radio = 0.95f;
     private Material mat;
-    /** Una escena del juego (.j3o): trae sus propios materiales, con los valores que les puso el juego. */
-    private boolean escena;
-    private final List<Material> matsEscena = new ArrayList<>();
     private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
     private boolean girar = true, pausa;
     /** Marcas pedidas (etapa 2): se contestan cuando sale el primer cuadro con todo lo anterior ya hecho, también en pausa. */
@@ -220,7 +217,7 @@ public final class Motor extends SimpleApplication {
         escucharVolcados(); // antes del primer material: si no compila, hace falta su volcado
         armarSalida(ancho, alto);
         ponerModelo(modelo);
-        if (!escena) ponerMaterial(material, params);
+        ponerMaterial(material, params);
         ponerBloom(null, null);
         lectorDeOrdenes();
         vigilar();
@@ -311,8 +308,6 @@ public final class Motor extends SimpleApplication {
         return false;
     }
 
-    private float distMin() { return radio * (escena ? 0.03f : 1.5f); }
-
     private void avisarCamara() {
         evento("camara", "yaw", Math.round(yaw * FastMath.RAD_TO_DEG * 10) / 10.0, "pitch", Math.round(pitch * FastMath.RAD_TO_DEG * 10) / 10.0,
                 "dist", Math.round(dist * 1000) / 1000.0, "radio", Math.round(radio * 1000) / 1000.0, "girar", girar);
@@ -369,89 +364,11 @@ public final class Motor extends SimpleApplication {
         n.attachChild(s);
         n.updateGeometricState();
         if (n.getWorldBound() instanceof com.jme3.bounding.BoundingBox b) s.move(b.getCenter().negate());
-        List<Material> ms = new ArrayList<>();
-        if (asset.toLowerCase().endsWith(".j3o")) materialesDe(s, ms);
-        if (!ms.isEmpty()) { cambiarEscena(n, asset, ms); return; }
         cambiarModelo(n, asset);
-    }
-
-    private static void materialesDe(com.jme3.scene.Spatial s, List<Material> ms) {
-        if (s instanceof Geometry g && g.getMaterial() != null && !ms.contains(g.getMaterial())) ms.add(g.getMaterial());
-        if (s instanceof Node nd) for (var c : nd.getChildren()) materialesDe(c, ms);
-    }
-
-    /** Las geometrías que usan el material m (en una escena, un material lo comparten varias). */
-    private static void usandoA(com.jme3.scene.Spatial s, Material m, List<Geometry> out) {
-        if (s instanceof Geometry g && g.getMaterial() == m) out.add(g);
-        if (s instanceof Node nd) for (var c : nd.getChildren()) usandoA(c, m, out);
-    }
-
-    /**
-     * Una escena del juego: cada geometría queda con su material, tal como lo armó el juego (las texturas hechas en
-     * código, los valores que calcula al correr). Se edita uno por vez: el primero, hasta que se elija otro.
-     */
-    private void cambiarEscena(Node n, String asset, List<Material> ms) {
-        Material antes = mat;
-        mat = null; // que cambiarModelo no le ponga el material de antes
-        cambiarModelo(n, asset);
-        escena = true;
-        matsEscena.clear();
-        matsEscena.addAll(ms);
-        avisarEscena();
-        editar(0);
-        if (mat == null) mat = antes;
-    }
-
-    private void avisarEscena() {
-        List<Map<String, Object>> l = new ArrayList<>();
-        for (int i = 0; i < matsEscena.size(); i++) {
-            Material m = matsEscena.get(i);
-            List<Geometry> gs = new ArrayList<>();
-            usandoA(geo, m, gs);
-            Map<String, Object> o = new LinkedHashMap<>();
-            o.put("i", i);
-            o.put("def", m.getMaterialDef().getAssetName());
-            o.put("nombre", m.getName() != null && !m.getName().isBlank() ? m.getName() : gs.isEmpty() ? "" : gs.get(0).getName());
-            o.put("geometrias", gs.size());
-            l.add(o);
-        }
-        evento("escena", "modelo", modelo, "materiales", l);
-    }
-
-    /** Elige qué material de la escena se edita: las perillas pasan a ser las suyas, con sus valores. */
-    private void editar(int i) {
-        if (!escena || i < 0 || i >= matsEscena.size()) {
-            evento("error", "msg", escena ? "la escena tiene " + matsEscena.size() + " materiales: no hay el " + (i + 1) : "no hay una escena cargada");
-            return;
-        }
-        Material m = matsEscena.get(i);
-        volcado = null;
-        try {
-            precompilar(m);
-        } catch (Exception ex) {
-            fallo(ex, m.getMaterialDef().getAssetName());
-        }
-        mat = m;
-        material = deseado = m.getMaterialDef().getAssetName();
-        deseadoParams = Map.of();
-        evento("editando", "i", i);
-        evento("material", "def", material, "luces", usaLuces(m));
-        avisarPerillas();
-    }
-
-    /** Pone nuevo donde estaba viejo: en una escena, solo en las geometrías de ese material; si no, en todo el modelo. */
-    private void reemplazar(Material viejo, Material nuevo) {
-        if (!escena || viejo == null) { geo.setMaterial(nuevo); return; }
-        List<Geometry> gs = new ArrayList<>();
-        usandoA(geo, viejo, gs);
-        for (Geometry g : gs) g.setMaterial(nuevo);
-        int i = matsEscena.indexOf(viejo);
-        if (i >= 0) matsEscena.set(i, nuevo);
     }
 
     private void cambiarModelo(com.jme3.scene.Spatial nuevo, String nombre) {
         if (geo != null) geo.removeFromParent();
-        if (escena) { escena = false; matsEscena.clear(); evento("escena", "modelo", nombre, "materiales", List.of()); }
         geo = nuevo;
         geo.updateGeometricState();
         float r = 0.95f;
@@ -526,14 +443,14 @@ public final class Motor extends SimpleApplication {
      */
     private boolean probar(Material nuevo) {
         Material viejo = mat;
-        reemplazar(viejo, nuevo);
+        geo.setMaterial(nuevo);
         volcado = null;
         try {
             precompilar(nuevo);
         } catch (Exception ex) {
-            if (viejo != null) reemplazar(nuevo, viejo);
+            if (viejo != null) geo.setMaterial(viejo);
             fallo(ex, nuevo.getMaterialDef().getAssetName());
-            if (viejo == null) { mat = materialLighting(); reemplazar(nuevo, mat); material = LIGHTING; evento("material", "def", LIGHTING); avisarPerillas(); }
+            if (viejo == null) { mat = materialLighting(); geo.setMaterial(mat); material = LIGHTING; evento("material", "def", LIGHTING); avisarPerillas(); }
             return false;
         }
         mat = nuevo;
@@ -680,43 +597,20 @@ public final class Motor extends SimpleApplication {
             if (mat != null && mat.getMaterialDef().getAssetName().equals(d)) evento("recargado", "archivos", que);
             return;
         }
-        if (escena) { // los otros materiales de la escena: si ya no compilan, siguen como estaban
-            for (Material m : new ArrayList<>(matsEscena)) {
-                if (m == mat) continue;
-                try {
-                    Material r = rehecho(m);
-                    List<Geometry> gs = new ArrayList<>();
-                    usandoA(geo, m, gs);
-                    for (Geometry g : gs) g.setMaterial(r);
-                    try { precompilar(r); }
-                    catch (Exception ex) { for (Geometry g : gs) g.setMaterial(m); continue; }
-                    matsEscena.set(matsEscena.indexOf(m), r);
-                } catch (Exception ignored) {
-                }
-            }
-        }
         Material nuevo;
         try {
-            nuevo = rehecho(mat);
+            nuevo = new Material(assetManager, material);
+            for (MatParam p : mat.getParams()) {
+                if (nuevo.getMaterialDef().getMaterialParam(p.getName()) == null) continue; // la perilla ya no está
+                Object v = p.getValue();
+                if (v instanceof com.jme3.texture.Texture tx && tx.getKey() instanceof com.jme3.asset.TextureKey tk) v = assetManager.loadTexture(tk);
+                nuevo.setParam(p.getName(), p.getVarType(), v);
+            }
         } catch (Exception ex) {
             fallo(ex, material);
             return;
         }
         if (probar(nuevo)) evento("recargado", "archivos", que);
-    }
-
-    /** El mismo material vuelto a leer de su .j3md (recién guardado), con los mismos valores. */
-    private Material rehecho(Material m) {
-        Material nuevo = new Material(assetManager, m.getMaterialDef().getAssetName());
-        nuevo.setName(m.getName());
-        for (MatParam p : m.getParams()) {
-            if (nuevo.getMaterialDef().getMaterialParam(p.getName()) == null) continue; // la perilla ya no está
-            Object v = p.getValue();
-            if (v instanceof com.jme3.texture.Texture tx && tx.getKey() instanceof com.jme3.asset.TextureKey tk) v = assetManager.loadTexture(tk);
-            nuevo.setParam(p.getName(), p.getVarType(), v);
-        }
-        nuevo.getAdditionalRenderState().set(m.getAdditionalRenderState());
-        return nuevo;
     }
 
     // ---------- las perillas ----------
@@ -894,8 +788,7 @@ public final class Motor extends SimpleApplication {
             try { Thread.sleep(50); } catch (InterruptedException ignored) { }
         } else if (girar) yaw += tpf * 0.45f;
         pitch = FastMath.clamp(pitch, -1.45f, 1.45f);
-        // más cerca, la cámara queda adentro del modelo; en una escena (una mina, un cuarto) se puede entrar
-        dist = FastMath.clamp(dist, distMin(), radio * 40f);
+        dist = FastMath.clamp(dist, radio * 1.5f, radio * 40f); // más cerca, la cámara queda adentro del modelo
         float cp = FastMath.cos(pitch);
         cam.setLocation(new Vector3f(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
         cam.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
@@ -999,13 +892,12 @@ public final class Motor extends SimpleApplication {
                 }
                 case "param" -> cambiarParam(o.get("k").getAsString(), o.get("v").getAsString());
                 case "perillas" -> avisarPerillas();
-                case "editar" -> editar(o.get("i").getAsInt());
                 case "luz" -> ponerLuz(o.get("nombre").getAsString());
                 case "marca" -> marcas.add(o.get("id").getAsLong());
                 case "camara" -> { // absoluta: grados y metros; lo que no viene queda como está
                     if (o.has("yaw")) yaw = o.get("yaw").getAsFloat() * FastMath.DEG_TO_RAD;
                     if (o.has("pitch")) pitch = FastMath.clamp(o.get("pitch").getAsFloat() * FastMath.DEG_TO_RAD, -1.45f, 1.45f);
-                    if (o.has("dist")) dist = FastMath.clamp(o.get("dist").getAsFloat(), distMin(), radio * 40f);
+                    if (o.has("dist")) dist = FastMath.clamp(o.get("dist").getAsFloat(), radio * 1.5f, radio * 40f);
                     avisarCamara();
                 }
                 case "donde" -> avisarCamara();

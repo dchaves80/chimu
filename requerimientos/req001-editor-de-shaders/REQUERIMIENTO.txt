@@ -56,8 +56,8 @@ QUÉ TIENE QUE SER
 
 3. VISUAL. No solo un editor de texto:
    - Una vista 3D en vivo con el objeto en el centro: primitivas (cubo,
-     esfera, plano, pared), cualquier modelo del proyecto, o una escena que
-     provea el adaptador. Cámara en órbita, zoom, girar solo. El modelo lo
+     esfera, plano, pared) o cualquier modelo del proyecto (sin escenas del
+     juego: David lo descartó el 2026-12-14). Cámara en órbita, zoom, girar solo. El modelo lo
      elige quien usa el editor, para ver cómo se comporta el shader según la
      forma (ver «Aclaraciones», C).
    - Un panel de parámetros armado SOLO a partir del .j3md: cada
@@ -215,8 +215,8 @@ B. LA MISMA SESIÓN DEL AGENTE EN TODAS SUS VENTANAS. El editor queda atado a
 C. ELEGIR EL MODELO SOBRE EL QUE SE APLICA EL SHADER. Para ver cómo se
    comporta el shader según la forma, David elige el objeto que lo lleva:
    - primitivas (cubo, esfera, plano, pared, cilindro, toro…);
-   - cualquier modelo del proyecto (.glb, .gltf, .j3o);
-   - una escena que dé el adaptador del juego.
+   - cualquier modelo del proyecto (.glb, .gltf, .j3o).
+   (Una escena del juego se probó y David la descartó el 2026-12-14: no va.)
    Se cambia de modelo sin perder el shader ni las perillas, desde la ventana
    y por comando, y al comparar variantes se puede poner el mismo shader
    sobre formas distintas, una al lado de la otra.

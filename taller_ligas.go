@@ -407,10 +407,6 @@ func (a *App) ligarMaterial() {
 	lg := &t.lg
 	anterior := lg.liga
 	lg.liga, lg.vpop = nil, false
-	if len(t.escena) > 0 { // en una escena mandan los valores que le puso el juego: no se los pisa con el JSON
-		lg.prop, lg.propDe = nil, ""
-		return
-	}
 	for _, l := range leerLigas(t.raiz) {
 		if l.Material == t.material {
 			l := l
@@ -637,10 +633,6 @@ func (a *App) filaLiga(x, y, w float32) {
 		if a.chipTaller(x+w-32, y, 32, "✕", false, tenue) {
 			a.desligar()
 		}
-		return
-	}
-	if len(t.escena) > 0 {
-		a.fUIc.Texto(recortar(a.fUIc, "values as the game left them in the scene", w), x, y+4, tenue)
 		return
 	}
 	if len(lg.prop) == 0 {
