@@ -91,6 +91,23 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
   chimu taller wire n2.result n5.a                        (a bare node: its first output / first free input)
   chimu taller unwire n5.a · node rm ID · node set ID INPUT VALUE · node knob ID NAME
   chimu taller node code ID [--file F | --reset]          see or replace a node's own GLSL code
+                                  (in the tab, «SAVE AS NEW NODE» turns that code into a node of the project)
+  Your own nodes: a node type is a text file; the project's go in <project>/taller/nodos/NAME.nodo (NAME is
+  its type for «node add»). They show in «chimu taller nodes» with their file, next to Chimu's, and are made
+  the same way. After writing or changing one: «chimu taller rescan» (the open graph is regenerated). Format:
+      name: Wet                        what the palette shows
+      about: Darkens and smooths a porous surface.   one line: what it does
+      group: Water                     its group in the palette
+      in float wet = 0.8               an input: float, vec2, vec3 or vec4, its name, its value with no wire
+                                       (a value can be UV, NORMAL, VIEW, POSITION or TIME)
+      param float darken = 0.6         a knob of the material (float, color or texture)
+      out vec3 color                   an output
+      global                           optional: functions and constants, written once per node type
+      float hash(vec2 p) { … }
+      code                             the body: reads the inputs and params, writes every output
+      color = …;
+  In the code: TIME (seconds), UV, NORMAL and VIEW (normalized, world), POSITION (world). Chimu's own nodes,
+  as examples: «chimu taller node code ID» on any node of the graph shows its code.
   chimu taller graph code         the generated shader (the live one, outside the game)
   chimu taller graph save         write the graph and its material into the game
   Every change regenerates the shader and recompiles it at once; an error names its node.
@@ -220,6 +237,8 @@ func (a *App) ordenTaller(o orden) string {
 			a.arrancarTaller(false, actor)
 		} else if que != "grafos" && que != "nodos" {
 			a.tal.releerProyecto() // req003: lo que se agregó mientras el taller estaba abierto
+		} else if que == "nodos" {
+			a.tal.gr.tipos = nil // un .nodo recién escrito o cambiado
 		}
 		return a.listaTaller(que, strings.Join(args[1:], " "))
 	case "releer":
@@ -229,6 +248,8 @@ func (a *App) ordenTaller(o orden) string {
 		}
 		antes := len(a.tal.mats)
 		a.tal.releerProyecto()
+		a.tal.gr.tipos = nil // los .nodo del proyecto, también
+		a.regenerar(false)   // si hay un grafo abierto, con los nodos como están ahora
 		a.tal.anotar(actor + ": rescanned the project")
 		return fmt.Sprintf("Rescanned: %d modules · %d materials in %s (before: %d) · models and images are read again when listed.",
 			len(a.tal.mods), len(a.tal.mats), a.tal.mod.Nombre, antes)
