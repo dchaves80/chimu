@@ -138,9 +138,13 @@ type Taller struct {
 	luzAj         map[string]any            // la luz ajustada a mano (yaw, pitch, color…)
 	lucesTxt      []string                  // qué es cada luz, como la contó el motor
 	luzSigue      string
-	arrBoton      rl.MouseButton    // con qué se arrastra la vista: izquierdo gira, medio corre, Ctrl+izquierdo mueve la luz (-1)
+	arrBoton      rl.MouseButton    // con qué se arrastra la vista: izquierdo gira, medio corre, Ctrl+izquierdo mueve la luz (-1), Shift+izquierdo gira el entorno (-2)
 	llegan        int               // cuántas luces le llegan al material
-	entorno       bool              // la luz ambiente (--env)
+	ambiente      bool              // la luz ambiente (ambient on|off)
+	env           entornoTal        // el entorno (req005), como lo contó el motor
+	envActor      string            // quien pidió el último cambio de entorno (se anota cuando el motor lo hace)
+	envArr        float64           // Shift+arrastrar: el giro del entorno mientras se arrastra
+	envArrT       time.Time         // cuándo se mandó el último giro (la sonda se rehace: no más de ~6 por segundo)
 	modoLuz       string            // el LightMode de la técnica del material
 	defines       []string          // los defines prendidos
 	glsl          string            // la versión de GLSL que eligió jME
@@ -519,6 +523,8 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		}
 	case "luces":
 		t.lucesDesde(ev)
+	case "entorno":
+		t.entornoDesde(ev)
 	case "defines":
 		t.defines = nil
 		for _, x := range listaDe(ev["lista"]) {
@@ -610,7 +616,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.msg = ""
 		}
 	case "error":
-		if s("modelo") != "" { // un modelo que no carga: queda el anterior, sin cartel
+		if s("modelo") != "" || strings.HasPrefix(s("msg"), "environment «") { // un modelo o un entorno que no carga: queda el anterior, sin cartel
 			t.anotar("ERROR " + s("msg"))
 			return
 		}
@@ -809,6 +815,9 @@ func (a *App) entradaTaller() {
 	}
 	if rl.IsKeyPressed(rl.KeyB) {
 		a.tallerBloom(!t.bloomSi)
+	}
+	if rl.IsKeyPressed(rl.KeyE) { // el entorno siguiente
+		a.tallerEntornoSiguiente()
 	}
 	for i, m := range talModelos {
 		if rl.IsKeyPressed(rl.KeyOne + int32(i)) {
@@ -1098,6 +1107,8 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 			t.arrastre, t.arrBoton = &p, rl.MouseButtonLeft
 			if rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl) { // Ctrl+arrastrar: la luz
 				t.arrBoton = -1
+			} else if (rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)) && t.env.Si { // Shift+arrastrar: el entorno
+				t.arrBoton, t.envArr = -2, t.env.Giro
 			}
 		}
 		if rl.IsMouseButtonPressed(rl.MouseButtonMiddle) { // el botón del medio: corre el punto de mira
@@ -1114,8 +1125,12 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 		}
 		if !rl.IsMouseButtonDown(boton) {
 			t.arrastre = nil
-			if t.arrBoton < 0 && t.luzAj != nil {
+			if t.arrBoton == -1 && t.luzAj != nil {
 				t.anotar(fmt.Sprintf("%s: light → yaw %.0f° pitch %.0f°", t.yo(), t.luzAj["yaw"], t.luzAj["pitch"]))
+			}
+			if t.arrBoton == -2 { // el último giro, con su nombre en el registro
+				t.envActor = t.yo()
+				t.enviar(map[string]any{"cmd": "entorno", "giro": t.envArr})
 			}
 		} else if d := rl.Vector2Subtract(p, *t.arrastre); d.X != 0 || d.Y != 0 {
 			if t.girar {
@@ -1124,6 +1139,12 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 			switch t.arrBoton {
 			case rl.MouseButtonMiddle:
 				t.enviar(map[string]any{"cmd": "paneo", "dx": d.X, "dy": d.Y})
+			case -2: // el entorno: su giro, en grados
+				t.envArr = math.Mod(math.Mod(t.envArr+float64(d.X)*0.5, 360)+360, 360)
+				if time.Since(t.envArrT) > 160*time.Millisecond {
+					t.envArrT = time.Now()
+					t.enviar(map[string]any{"cmd": "entorno", "giro": t.envArr})
+				}
 			case -1: // la luz: de dónde viene, en grados
 				if t.luzAj == nil {
 					t.luzAj = map[string]any{}
@@ -1177,6 +1198,27 @@ func (a *App) barraVista(r rl.Rectangle) rl.Rectangle {
 	w := a.fUIc.Medir(b) + 24
 	if a.chipTaller(x, r.Y, w, b, t.bloomSi, ambar) {
 		a.tallerBloom(!t.bloomSi)
+	}
+	x += w + 10
+	// el entorno (req005): clic el siguiente, clic derecho apagado / el de la luz
+	en := "E ENV OFF"
+	if t.env.Si {
+		en = "E ENV " + nombreEntorno(t.env.Nombre)
+		if !talEsEntornoDeFabrica(t.env.Nombre) {
+			en = "E ENV " + mayus(strings.TrimSuffix(filepath.Base(t.env.Nombre), filepath.Ext(t.env.Nombre)))
+		}
+	}
+	w = a.fUIc.Medir(en) + 24
+	if a.chipTaller(x, r.Y, w, en, t.env.Si, ambar) {
+		a.tallerEntornoSiguiente()
+	}
+	if p := rl.GetMousePosition(); rl.IsMouseButtonPressed(rl.MouseButtonRight) && rl.CheckCollisionPointRec(p, rl.Rectangle{X: x, Y: r.Y, Width: w, Height: 30}) {
+		n := "off"
+		if !t.env.Si {
+			n = "auto"
+		}
+		t.envActor = t.yo()
+		t.enviar(map[string]any{"cmd": "entorno", "nombre": n})
 	}
 	x += w + 10
 	nota := "game has no bloom"

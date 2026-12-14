@@ -198,6 +198,13 @@ func medirCLI(args []string) int {
 		d := deltaE(ma.lab, mb.lab)
 		fmt.Printf("A: %s\nB: %s\nΔE of the means: %.2f (%s) · pixels that visibly change: %.1f%% · largest ΔE: %.1f\n",
 			ma.texto(z), mb.texto(z), d, juicioDE(d), 100*float64(dif)/float64(ma.pix), peor)
+		// con qué se sacó cada una (las fotos y hojas del taller lo llevan adentro)
+		na, nb := notaDePNG(args[1]), notaDePNG(args[2])
+		for _, k := range []string{"env", "light"} {
+			if va, vb := campoNota(na, k), campoNota(nb, k); va != "" && vb != "" && va != vb {
+				fmt.Printf("WARNING the photos were taken with a different %s: A %s · B %s\n", map[string]string{"env": "environment", "light": "light"}[k], va, vb)
+			}
+		}
 	}
 	return 0
 }

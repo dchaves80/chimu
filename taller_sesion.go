@@ -31,6 +31,7 @@ type sesionTaller struct {
 	Girar     bool                      `json:"girar"`
 	Camara    map[string]any            `json:"camara,omitempty"`
 	Camaras   map[string]map[string]any `json:"camaras,omitempty"` // las vistas con nombre (camera save NAME)
+	Entorno   *sesionEntorno            `json:"entorno,omitempty"` // req005
 }
 
 func rutaSesion(raiz string) string { return filepath.Join(raiz, "taller", "sesion.json") }
@@ -50,7 +51,7 @@ func leerSesion(raiz string) *sesionTaller {
 // sesionAhora: cómo está el taller, para volver a él.
 func (t *Taller) sesionAhora() sesionTaller {
 	s := sesionTaller{Modulo: filepath.ToSlash(rel(t.raiz, t.mod.Dir)), Material: t.pedido, Modelo: t.modelo, Luz: t.luz,
-		LuzAjuste: t.luzAj, Girar: t.girar, Camaras: t.camaras}
+		LuzAjuste: t.luzAj, Girar: t.girar, Camaras: t.camaras, Entorno: t.sesionEntorno()}
 	if t.mod.Dir == "" {
 		s.Modulo = ""
 	}
@@ -125,6 +126,10 @@ func (a *App) sesionAlEstarListo() {
 	if s == nil {
 		return
 	}
+	if v, ok := s.LuzAjuste["entorno"]; ok { // antes de req005, la luz ambiente se llamaba «entorno»
+		delete(s.LuzAjuste, "entorno")
+		s.LuzAjuste["ambiente"] = v
+	}
 	if len(s.LuzAjuste) > 0 {
 		o := map[string]any{"cmd": "luz_ajuste"}
 		for k, v := range s.LuzAjuste {
@@ -140,6 +145,19 @@ func (a *App) sesionAlEstarListo() {
 			o["fuerza"] = s.BloomF
 		}
 		t.enviar(o)
+	}
+	if s.Entorno != nil {
+		if s.Entorno.Nombre != "off" && !s.Entorno.Auto && !talEsEntornoDeFabrica(s.Entorno.Nombre) {
+			p := s.Entorno.Nombre
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(t.raiz, p)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.anotar("WARNING the session's environment «" + s.Entorno.Nombre + "» is gone: the light's one is on")
+				s.Entorno.Nombre, s.Entorno.Auto = "auto", true
+			}
+		}
+		t.enviar(s.Entorno.orden())
 	}
 	if s.Camara != nil {
 		o := map[string]any{"cmd": "camara"}
@@ -225,7 +243,7 @@ func (t *Taller) lucesDesde(ev map[string]any) {
 	if n, ok := ev["llegan"].(float64); ok {
 		t.llegan = int(n)
 	}
-	t.entorno, _ = ev["entorno"].(bool)
+	t.ambiente, _ = ev["ambiente"].(bool)
 }
 
 // textoLuces: qué luces hay y cuántas le llegan al material, para el estado.
@@ -243,16 +261,17 @@ func (t *Taller) textoLuces() string {
 		fmt.Fprintf(&b, "  the material does not use jME lights (LightMode %s): it gets 0; it lights itself with its knobs\n", modo)
 	default:
 		fmt.Fprintf(&b, "  the material takes jME lights (LightMode %s): %d reach it", modo, t.llegan)
-		if !t.entorno {
-			b.WriteString(" · ambient off (--env off)")
+		if !t.ambiente {
+			b.WriteString(" · ambient light off (ambient off)")
 		}
-		b.WriteString(" · no light probe or environment map\n")
+		b.WriteString("\n")
 	}
 	sig := "the model (still when the camera turns)"
 	if t.luzSigue == "camara" {
 		sig = "the camera (turns with it)"
 	}
 	fmt.Fprintf(&b, "  the light is fixed to %s\n", sig)
+	b.WriteString(t.textoEntorno())
 	return b.String()
 }
 
@@ -263,7 +282,7 @@ func vec3Texto(v any) string {
 	return fmt.Sprint(v)
 }
 
-// ajusteDeLuz: --yaw --pitch --color --intensity --at X Y Z --follow model|camera --env on|off.
+// ajusteDeLuz: --yaw --pitch --color --intensity --at X Y Z --follow model|camera --ambient on|off.
 func ajusteDeLuz(args []string) (map[string]any, error) {
 	o := map[string]any{}
 	for i := 0; i < len(args); i++ {
@@ -326,15 +345,17 @@ func ajusteDeLuz(args []string) (map[string]any, error) {
 				}
 				o["sigue"] = m
 			}
-		case "--env":
+		case "--ambient", "--ambiente":
 			var v string
 			if v, err = sig(); err == nil {
 				si, ok := siNo(v)
 				if !ok {
-					return nil, fmt.Errorf("--env on|off")
+					return nil, fmt.Errorf("--ambient on|off")
 				}
-				o["entorno"] = si
+				o["ambiente"] = si
 			}
+		case "--env":
+			return nil, fmt.Errorf("--env is now --ambient on|off (the ambient light); the environment is «chimu taller env»")
 		default:
 			return nil, fmt.Errorf("unknown «%s» (chimu taller --help)", x)
 		}

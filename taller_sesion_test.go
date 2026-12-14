@@ -43,17 +43,17 @@ func TestAvisoEspacioDeColor(t *testing.T) {
 }
 
 func TestAjusteDeLuz(t *testing.T) {
-	o, err := ajusteDeLuz(strings.Fields("--yaw 40 --pitch 5 --color #fff2d9 --intensity 2 --at 1 2 3 --follow camera --env off"))
+	o, err := ajusteDeLuz(strings.Fields("--yaw 40 --pitch 5 --color #fff2d9 --intensity 2 --at 1 2 3 --follow camera --ambient off"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o["yaw"] != 40.0 || o["pitch"] != 5.0 || o["color"] != "#fff2d9ff" || o["fuerza"] != 2.0 || o["sigue"] != "camara" || o["entorno"] != false {
+	if o["yaw"] != 40.0 || o["pitch"] != 5.0 || o["color"] != "#fff2d9ff" || o["fuerza"] != 2.0 || o["sigue"] != "camara" || o["ambiente"] != false {
 		t.Error(o)
 	}
 	if at := o["at"].([]float64); len(at) != 3 || at[2] != 3 {
 		t.Error(at)
 	}
-	for _, mal := range []string{"--color red", "--at 1 2", "--follow sky", "--yaw", "--nada 1"} {
+	for _, mal := range []string{"--color red", "--at 1 2", "--follow sky", "--yaw", "--nada 1", "--env off"} {
 		if _, err := ajusteDeLuz(strings.Fields(mal)); err == nil {
 			t.Error("must refuse:", mal)
 		}

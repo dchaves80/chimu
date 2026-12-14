@@ -16,7 +16,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -273,6 +272,7 @@ func hojaCLI(args []string) int {
 		Material string                  `json:"material"`
 		Modelo   string                  `json:"modelo"`
 		Luz      string                  `json:"luz"`
+		Env      *entornoTal             `json:"environment"`
 		Girar    bool                    `json:"girar"`
 		Vs       string                  `json:"vs"`
 		Camara   map[string]any          `json:"camara"`
@@ -398,6 +398,11 @@ func hojaCLI(args []string) int {
 	if len(formas) == 0 {
 		titulo += " · on " + nombreModelo(e.Modelo)
 	}
+	envTxt := "?"
+	if e.Env != nil {
+		envTxt = e.Env.texto()
+		titulo += " · env " + envTxt
+	}
 	var tc []string
 	for _, c := range cols {
 		tc = append(tc, c.titulo)
@@ -421,7 +426,9 @@ func hojaCLI(args []string) int {
 	if err != nil {
 		return falla(err.Error())
 	}
-	png.Encode(f, hoja)
+	b, _ := pngConNota(hoja, fmt.Sprintf("material=%s; model=%s; light=%s; env=%s", nombreMaterial(e.Material),
+		nombreModelo(e.Modelo), talNombreLuz[e.Luz], envTxt))
+	f.Write(b)
 	f.Close()
 	abs, _ := filepath.Abs(out)
 	fmt.Printf("sheet: %s (%d×%d) · %s\n", abs, hoja.Bounds().Dx(), hoja.Bounds().Dy(), titulo)

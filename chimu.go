@@ -232,8 +232,8 @@ func sistemaOrqProyecto(proy string, c *Config, nombre string) string {
 		"**El taller de shaders (⬡ SHADER LAB).** Si el proyecto es un juego en jMonkeyEngine, Chimu tiene un taller de materiales y shaders "+
 		"que es uno solo para todos: lo que hacés por comando, {persona} lo ve en vivo si tiene la solapa abierta, y queda en su registro con tu nombre. "+
 		"`chimu taller --help` dice todo; lo principal: `chimu taller` (el estado: material, modelo, luz, perillas, errores con archivo y línea), "+
-		"`chimu taller material M`, `model X`, `knob K V`, `light L`, `photo foto.png` (lo mismo que ve {persona}) y `chimu taller compare a.png b.png` "+
-		"(ΔE). Trabajá sin cambiarle la pantalla; si {persona} te dice «vamos al taller» o «mostrame», `chimu taller show`. "+
+		"`chimu taller material M`, `model X`, `knob K V`, `light L`, `env E` (el entorno que se refleja), `photo foto.png` (lo mismo que ve {persona}), "+
+		"`chimu taller compare a.png b.png` (ΔE), `sheet` (varias variantes o formas en una sola imagen) y `vs REV` (contra un commit). Trabajá sin cambiarle la pantalla; si {persona} te dice «vamos al taller» o «mostrame», `chimu taller show`. "+
 		"Mantené al día tu sección de `%s` (en qué está el equipo, qué falta) y los pedidos en `%s`. Tu memoria propia es `equipo/orquestador.md`. "+
 		"Un pedido por vez a cada rol, claro y con lo que necesita. Nada de commits ni de borrar sin que {persona} lo pida.",
 		c.Titulo, nombre, lista, filepath.Base(c.archivo), c.Bitacora, c.Pedidos))
@@ -730,6 +730,11 @@ func cliente(args []string) int {
 				fmt.Printf("○ %-24s %s — no team\n", p.Nombre, p.Ruta)
 			}
 		}
+		return 0
+	}
+	if (args[0] == "taller" || args[0] == "lab") && len(args) > 1 && (args[1] == "env" || args[1] == "entorno") &&
+		(tiene(args[2:], "--help") || tiene(args[2:], "-h")) { // el entorno tiene su propia ayuda, detallada
+		fmt.Println(ayudaEntorno)
 		return 0
 	}
 	if args[0] != "decir" && (tiene(args[1:], "--help") || tiene(args[1:], "-h")) { // chimu <comando> --help (decir: puede ser su texto)

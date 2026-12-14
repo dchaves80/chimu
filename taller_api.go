@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/png"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +23,11 @@ import (
 )
 
 const ayudaTaller = `chimu taller — the shader lab, by command (the same lab the person sees)
+
+  NEW (req005): an environment around the model, on by default, so lit materials have something to reflect
+  (metals, wet and polished things): «chimu taller env» (details: chimu taller env --help). The flat ambient
+  light switch is now «chimu taller ambient on|off» / «light --ambient on|off» (it was «env on|off»).
+  Photos and sheets carry what they were taken with, and «compare» warns when the environment differs.
 
   chimu taller [state] [--json]   what is open: project, material, model, lights, camera, defines, knobs, errors
                                   The lab remembers where it was (material, knobs, model, light, camera) in the
@@ -69,11 +73,22 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                   how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
                                   only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH)
   chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
-                                  [--at X Y Z] [--follow model|camera] [--env on|off]
+                                  [--at X Y Z] [--follow model|camera] [--ambient on|off]
                                   where the main light comes from (pitch 5: grazing), its color and strength; --at puts
-                                  a point light (torch) somewhere; --follow camera turns it with the view; --env is the
-                                  ambient light (also: chimu taller env on|off). Without a name it adjusts the light that is on. In the view,
-                                  Ctrl+drag moves the light. The state lists every light and how many reach the material.
+                                  a point light (torch) somewhere; --follow camera turns it with the view; --ambient is
+                                  the flat ambient light (also: chimu taller ambient on|off; before req005 it was
+                                  «--env on|off» / «env on|off»). Without a name it adjusts the light that is on. In the
+                                  view, Ctrl+drag moves the light. The state lists every light and how many reach the
+                                  material. Each light brings its environment (below): studio → studio, sun → day,
+                                  dark, lamp and torch → night.
+  chimu taller env [NAME|PATH|off|auto] [--intensity N] [--yaw DEG] [--show on|off] [--reset]     (new, req005)
+                                  the environment: what is around the model, for the material to reflect (without
+                                  one a metal is black). On by default: the one the light brings. Built-in: studio,
+                                  day, overcast, sunset, interior, night; or an equirectangular .hdr/.png/.jpg of the
+                                  project. «env» alone lists them; --intensity 0-8 (default 1); --yaw turns it
+                                  (degrees, default 0); --show off hides it from the background (it still lights);
+                                  «env off» is the lab without it. The state says if it reaches the material.
+                                  Example: chimu taller env overcast --yaw 90 · all the detail: chimu taller env --help
   chimu taller bloom on|off       rotate on|off
   chimu taller camera YAW PITCH [DIST] [--at X Y Z] [--ortho|--persp]   degrees and meters; --at is the point it
                                   looks at, in the model file's meters. A camera you set stops the rotation.
@@ -89,7 +104,8 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller photo FILE.png [--size WxH] [--time SECONDS]
                                   what the lab shows right now (the same frame the person sees); --size draws it at
                                   that size (then the view goes back), --time freezes the shaders' g_Time for it, so
-                                  two photos are comparable
+                                  two photos are comparable. The PNG carries what it was taken with (material,
+                                  model, light, environment); «compare» warns when the environment or light differ
 
 Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
   chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
@@ -184,12 +200,15 @@ Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets 
                                   ONE image to compare, to look at: a column per value of knob K (or REV and
                                   now), a row per shape (or the model shown); same camera, light and time in
                                   every cell, and under each one its ΔE against the first column. Prints the
-                                  numbers too. Everything goes back as it was. Default: taller-hojas/….png
+                                  numbers too. Everything goes back as it was (the environment too). Its header says
+                                  the material, light, model and environment. Default: taller-hojas/….png
   chimu taller vs REV | off       show the material with the files as they were in commit REV (HEAD~1, a hash,
                                   a tag): shaders, .j3md, .j3m, textures and models of the module that changed
                                   since; the knobs stay as now. The view says THEN while it lasts; off goes back
   chimu taller measure FILE.png [X Y W H]           mean color of a zone (fractions 0–1 or pixels)
-  chimu taller compare A.png B.png [X Y W H]        ΔE between the zones' mean colors, and how many pixels changed
+  chimu taller compare A.png B.png [X Y W H]        ΔE between the zones' mean colors, and how many pixels changed;
+                                  with two lab photos, a WARNING if they were taken with a different environment or light
+                                  Example: chimu taller compare antes.png despues.png 0.25 0.25 0.5 0.5
 
 Each order that changes something answers when the engine has done it, with what happened
 (the same lines the lab's log shows). An error (a shader that does not compile, a knob that
@@ -207,7 +226,7 @@ var talSubordenes = map[string]string{
 	"grafo": "grafo", "graph": "grafo", "grafos": "grafos", "graphs": "grafos", "nodos": "nodos", "nodes": "nodos",
 	"nodo": "nodo", "node": "nodo", "cable": "cable", "wire": "cable", "soltar": "soltar", "unwire": "soltar",
 	"codigo": "codigo", "code": "codigo", "vista": "vista", "view": "vista", "releer": "releer", "rescan": "releer",
-	"env": "entorno", "entorno": "entorno", "vs": "vs", "versus": "vs",
+	"env": "entorno", "entorno": "entorno", "environment": "entorno", "ambient": "ambiente", "ambiente": "ambiente", "vs": "vs", "versus": "vs",
 	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
@@ -499,10 +518,20 @@ func (a *App) ordenTaller(o orden) string {
 				}
 			}
 		}
-	case "luz", "entorno":
+	case "entorno":
+		eo, err := t.ordenEntorno(args[1:])
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		if eo == nil { // sin nada: la lista y el puesto
+			return t.listaEntornos()
+		}
+		t.envActor = actor
+		t.enviar(eo)
+	case "luz", "ambiente":
 		opc := args[1:]
-		if que == "entorno" {
-			opc = []string{"--env", arg}
+		if que == "ambiente" {
+			opc = []string{"--ambient", arg}
 		} else if arg != "" && !strings.HasPrefix(arg, "--") {
 			l, ok := talLucesCLI[strings.ToLower(arg)]
 			if !ok {
@@ -515,7 +544,7 @@ func (a *App) ordenTaller(o orden) string {
 			opc = args[2:]
 		}
 		if len(opc) == 0 && arg == "" {
-			return "error: light studio|dark|lamp|torch|sun [--yaw D --pitch D --color #rrggbb --intensity F --at X Y Z --follow model|camera --env on|off]"
+			return "error: light studio|dark|lamp|torch|sun [--yaw D --pitch D --color #rrggbb --intensity F --at X Y Z --follow model|camera --ambient on|off]"
 		}
 		if len(opc) > 0 {
 			aj, err := ajusteDeLuz(opc)
@@ -530,7 +559,11 @@ func (a *App) ordenTaller(o orden) string {
 				o[k], t.luzAj[k] = v, v
 			}
 			t.enviar(o)
-			t.anotar(actor + ": light → " + strings.Join(opc, " "))
+			if que == "ambiente" {
+				t.anotar(actor + ": ambient light → " + arg)
+			} else {
+				t.anotar(actor + ": light → " + strings.Join(opc, " "))
+			}
 		}
 	case "bloom":
 		si, ok := siNo(arg)
@@ -800,12 +833,11 @@ func (t *Taller) guardarFoto(ruta string) (int, int, error) {
 		img.Pix[i] = 255 // el alfa del cuadro no es transparencia: es lo que dejó el shader
 	}
 	os.MkdirAll(filepath.Dir(ruta), 0o755)
-	f, err := os.Create(ruta)
+	b, err := pngConNota(img, t.notaFoto()) // con qué se sacó (req005: compare avisa si el entorno no es el mismo)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer f.Close()
-	return w, h, png.Encode(f, img)
+	return w, h, os.WriteFile(ruta, b, 0o644)
 }
 
 // ---------- estado y listas ----------
@@ -968,6 +1000,7 @@ func (a *App) estadoTallerJSON() string {
 		"material": t.material, "pedido": t.pedido, "error": t.msg, "codigo": t.codigo, "modelo": t.modelo,
 		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps, "vs": t.vs, "radio": t.radio,
 		"luces": t.lucesTxt, "luz_sigue": t.luzSigue, "luz_ajuste": t.luzAj, "modo_luz": t.modoLuz, "luces_llegan": t.llegan,
+		"environment": t.envJSON(), "ambiente": t.ambiente,
 		"defines": t.defines, "glsl": t.glsl, "vista": t.vista, "camaras": t.camaras}
 	if l := t.lg.liga; l != nil {
 		o["json"] = map[string]any{"archivo": l.Archivo, "grupo": l.Grupo, "variante": t.lg.variante, "variantes": t.lg.variantes}

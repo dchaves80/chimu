@@ -144,6 +144,24 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
   - Queda para después (parte 5 del pedido): los ~60 nodos de fábrica (D), el entorno con imágenes HDR (B3), los
     nodos de vértice y de luz propia (A4, A5, B2), la biblioteca entre proyectos, `explain`, `probe`, la foto del
     grafo, deshacer y `apply`. Juntar nodos en una caja (A8) no va (David).
+- [x] **req005, un entorno** (Shaders, de demo-shaders; reemplaza la B3 del req004), 2026-12-14:
+  - Prendido siempre, el que trae la luz (studio → estudio, sun → día, dark/lamp/torch → noche). Seis de
+    fábrica que **calcula el motor** (`Entornos.java`: degradés con sol, cajas de luz, ventana; sin archivos ni
+    licencias, idénticos siempre) y uno propio del proyecto: `.hdr` equirectangular o `.png`/`.jpg`. `.exr` no
+    (jME no lo lee) ni seis caras de cubo (David, 2026-12-14).
+  - La sonda sale de `FastLightProbeFactory` en el mismo cuadro (~100 ms): la foto siguiente ya la tiene.
+    `env --intensity`, `--yaw`, `--show`, `--reset`, `off`, `auto`; botón ENV, tecla E, Shift+arrastrar gira.
+  - El estado dice si le llega al material (PBRLighting y Surface sí; a mano, si lee `g_PrefEnvMap`).
+  - Fotos repetibles: probado ΔE 0 en dos seguidas, al cerrar y abrir, enseguida y 10 s después de cambiarlo,
+    yaw 90 y vuelta a 0, y antes y después de una hoja. `env off` da la misma foto que el taller de antes.
+  - Con la sesión; en el encabezado de la hoja; dentro de cada PNG (bloque tEXt «chimu-taller»), y `compare`
+    avisa si dos fotos tienen otro entorno u otra luz. La antorcha titila con el reloj de los shaders (con
+    `--time` queda quieta).
+  - La luz ambiente se llama ahora `ambient on|off` / `light --ambient` (era `env on|off`).
+
+### Ideas para más adelante
+- **Un banco de shaders** (David, 2026-12-14: «me gustaría mucho, después lo vemos»). Sin definir todavía.
+
 - [x] **req003, armar un shader desde cero** (Shaders, de demo-shaders): el material como `.j3m` y la sesión recordada en `taller/sesion.json`; las luces a la vista y regulables (de dónde viene, color, intensidad, posición, con el modelo o con la cámara, la ambiente); fotos de tamaño fijo y con el tiempo quieto; cámara con punto de mira, vistas rápidas, sin perspectiva y con nombre; `model --info`; vistas de control (normales, tangentes, UV, color de vértice, alambre, una textura plana); releer el proyecto; el shader compilado con sus defines; el rango de una perilla en su comentario y el espacio de color de cada textura.
 
 ### Etapa 4 · Comparar

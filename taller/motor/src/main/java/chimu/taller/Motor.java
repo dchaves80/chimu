@@ -116,7 +116,17 @@ public final class Motor extends SimpleApplication {
     private Float luzYaw, luzPitch, luzFuerza;
     private ColorRGBA luzColor;
     private Vector3f luzEn;
-    private boolean luzCamara, entorno = true;
+    private boolean luzCamara, ambiente = true;
+    // el entorno (req005): lo que hay alrededor, con su sonda para los reflejos; prendido, el que trae la luz
+    private boolean envSi = true, envAuto = true, envFondo = true;
+    private String envNombre = "estudio";
+    private float envFuerza = 1f, envGiro = 0f;
+    private Entornos.Equi envEqui;
+    private String envEquiDe;
+    private com.jme3.light.LightProbe sonda;
+    private com.jme3.scene.Spatial cielo;
+    private long envMs;
+    private ColorRGBA fondoLuz = new ColorRGBA(0.012f, 0.012f, 0.02f, 1);
     /** El tiempo de los shaders (g_Time), fijo para una foto repetible; null = corre. */
     private Reloj relojShader;
     /** Una vista de control encima del material (normal, uv0, color…); null = el material. */
@@ -318,12 +328,18 @@ public final class Motor extends SimpleApplication {
         luzColor = null;
         luzEn = null;
         luzCamara = false;
-        entorno = true;
+        ambiente = true;
         for (var l : luces) rootNode.addLight(l);
         viewPort.setBackgroundColor(fondo);
+        fondoLuz = fondo;
         luz = nombre;
         evento("luz", "nombre", nombre);
         avisarLuces();
+        // el entorno que trae la luz (si no se eligió otro a mano: ese queda hasta que se elija otra luz)
+        if (envSi && (envAuto || sonda == null || !nombre.equals(luzDelEntorno))) {
+            ponerEntorno(true, true, Entornos.deLaLuz(nombre), envFuerza, envGiro, envFondo);
+        }
+        luzDelEntorno = nombre;
     }
 
     /** Si el material usa las luces de jME (si no, la luz de prueba no le cambia nada: la trae en sus perillas). */
@@ -509,6 +525,7 @@ public final class Motor extends SimpleApplication {
         if (vistaMat != null && geoAntesDeTex == null) geo.setMaterial(vistaMat);
         avisarPerillas();
         avisarDefines();
+        avisarEntorno();
         return true;
     }
 
@@ -1204,8 +1221,8 @@ public final class Motor extends SimpleApplication {
         }
         if (antorcha != null) { // al costado y adelante de la cámara (si no, al girar queda atrás); titila
             if (!movida) antorcha.setPosition(cam.getLocation().mult(0.55f).add(cam.getLeft().mult(1.3f)).add(cam.getUp().mult(0.5f)));
-            float tt = timer.getTimeInSeconds();
-            float f = 0.85f + 0.1f * FastMath.sin(tt * 9.1f) + 0.06f * FastMath.sin(tt * 23.7f + 1.3f) + 0.04f * (FastMath.nextRandomFloat() - 0.5f);
+            float tt = relojShader.getTimeInSeconds(); // el de los shaders: con --time queda quieta (fotos repetibles)
+            float f = 0.85f + 0.1f * FastMath.sin(tt * 9.1f) + 0.06f * FastMath.sin(tt * 23.7f + 1.3f) + 0.02f * FastMath.sin(tt * 41.3f + 0.7f);
             ColorRGBA base = luzColor != null ? luzColor.clone() : new ColorRGBA(1f, 0.55f, 0.2f, 1);
             float mx = Math.max(base.r, Math.max(base.g, base.b));
             float fz = luzFuerza != null ? luzFuerza : 2f;
@@ -1251,9 +1268,9 @@ public final class Motor extends SimpleApplication {
         if (o.has("color")) { luzColor = color(o.get("color").getAsString()); }
         if (o.has("at")) { var a = o.getAsJsonArray("at"); luzEn = new Vector3f(a.get(0).getAsFloat(), a.get(1).getAsFloat(), a.get(2).getAsFloat()); }
         if (o.has("sigue")) luzCamara = o.get("sigue").getAsString().equals("camara");
-        if (o.has("entorno")) {
-            entorno = o.get("entorno").getAsBoolean();
-            for (var l : luces) if (l instanceof AmbientLight) l.setEnabled(entorno);
+        if (o.has("ambiente")) {
+            ambiente = o.get("ambiente").getAsBoolean();
+            for (var l : luces) if (l instanceof AmbientLight) l.setEnabled(ambiente);
         }
         var p = luzPrincipal();
         if (p == null && (o.has("yaw") || o.has("pitch") || o.has("at"))) {
@@ -1319,8 +1336,116 @@ public final class Motor extends SimpleApplication {
             if (x instanceof com.jme3.light.PointLight pl && pl.getRadius() > 0 && pl.getPosition().distance(Vector3f.ZERO) > pl.getRadius() + radio) continue;
             llegan++;
         }
-        evento("luces", "lista", l, "sigue", luzCamara ? "camara" : "modelo", "entorno", entorno, "sonda", false,
+        evento("luces", "lista", l, "sigue", luzCamara ? "camara" : "modelo", "ambiente", ambiente,
                 "yaw", luzYaw, "pitch", luzPitch, "llegan", llegan);
+    }
+
+    // ---------- req005: el entorno ----------
+
+    /** La luz con la que se puso el entorno (para saber si una luz nueva lo cambia). */
+    private String luzDelEntorno = "";
+
+    /** {"cmd": "entorno", "nombre": NOMBRE|RUTA|off|auto, "fuerza": F, "giro": GRADOS, "fondo": bool, "reset": bool} */
+    private void ordenEntorno(JsonObject o) {
+        boolean si = envSi, auto = envAuto, fo = envFondo;
+        String n = envNombre;
+        float f = envFuerza, g = envGiro;
+        if (o.has("reset") && o.get("reset").getAsBoolean()) { f = 1f; g = 0f; fo = true; }
+        if (o.has("nombre")) {
+            String x = o.get("nombre").getAsString();
+            switch (x) {
+                case "off" -> si = false;
+                case "auto" -> { si = true; auto = true; n = Entornos.deLaLuz(luz); }
+                default -> { si = true; auto = false; n = x; }
+            }
+        }
+        if (o.has("fuerza")) f = Math.max(0f, o.get("fuerza").getAsFloat());
+        if (o.has("giro")) g = ((o.get("giro").getAsFloat() % 360f) + 360f) % 360f;
+        if (o.has("fondo")) fo = o.get("fondo").getAsBoolean();
+        ponerEntorno(si, auto, n, f, g, fo);
+    }
+
+    /**
+     * Pone el entorno: la imagen (de fábrica o del proyecto), con su fuerza y su giro; la sonda de jME armada con
+     * ella (FastLightProbeFactory: en este mismo cuadro, así la foto siguiente ya lo tiene); el cielo de fondo si se
+     * pide. Si la imagen no se puede leer, queda el anterior y se dice por qué.
+     */
+    private void ponerEntorno(boolean si, boolean auto, String n, float f, float g, boolean fo) {
+        Entornos.Equi e = envEqui;
+        try {
+            if (si && (e == null || !n.equals(envEquiDe))) e = Entornos.NOMBRES.contains(n) ? Entornos.generar(n) : Entornos.leer(rutaEntorno(n));
+        } catch (Exception ex) {
+            String porque = ex instanceof java.io.EOFException ? "the file ends before its last pixel (broken or cut)"
+                    : ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            evento("error", "msg", "environment «" + n + "»: " + porque + " · it stays " + (envSi ? "«" + envNombre + "»" : "off"));
+            avisarEntorno();
+            return;
+        }
+        long t0 = System.nanoTime();
+        quitarEntorno();
+        envSi = si;
+        envAuto = auto;
+        envNombre = n;
+        envFuerza = f;
+        envGiro = g;
+        envFondo = fo;
+        viewPort.setBackgroundColor(fondoLuz);
+        if (si) {
+            envEqui = e;
+            envEquiDe = n;
+            var tx = Entornos.textura(e, f, g);
+            Node escena = new Node("entorno para la sonda");
+            escena.attachChild(com.jme3.util.SkyFactory.createSky(assetManager, tx, com.jme3.util.SkyFactory.EnvMapType.EquirectMap));
+            escena.updateLogicalState(0);
+            escena.updateGeometricState();
+            sonda = com.jme3.environment.FastLightProbeFactory.makeProbe(renderManager, assetManager, 256, Vector3f.ZERO, 0.1f, 100f, escena);
+            sonda.getArea().setRadius(1e4f);
+            sonda.setName("entorno");
+            rootNode.addLight(sonda);
+            if (fo) {
+                cielo = com.jme3.util.SkyFactory.createSky(assetManager, tx, com.jme3.util.SkyFactory.EnvMapType.EquirectMap);
+                cielo.setName("entorno de fondo");
+                rootNode.attachChild(cielo);
+            }
+        }
+        envMs = (System.nanoTime() - t0) / 1_000_000;
+        avisarEntorno();
+    }
+
+    private void quitarEntorno() {
+        if (sonda != null) rootNode.removeLight(sonda);
+        if (cielo != null) cielo.removeFromParent();
+        sonda = null;
+        cielo = null;
+    }
+
+    /** Una imagen del proyecto: relativa a la raíz o a las carpetas de recursos (o absoluta). */
+    private Path rutaEntorno(String n) throws java.io.IOException {
+        Path p = Path.of(n);
+        if (p.isAbsolute() && Files.isRegularFile(p)) return p;
+        List<Path> bases = new ArrayList<>();
+        if (raiz != null) bases.add(raiz);
+        bases.addAll(recursos);
+        for (Path b : bases) if (Files.isRegularFile(b.resolve(n))) return b.resolve(n);
+        throw new java.io.IOException("no file «" + n + "» in the project (a path relative to the project's folder)");
+    }
+
+    /** Si el entorno le llega al material: «si»; «modo:X» si no toma la sonda (LightMode X); «no-lee» si la toma y no la usa. */
+    private String llegaEntorno() {
+        if (!envSi || mat == null) return "";
+        String m = modoLuz(mat);
+        if (!m.equals("SinglePassAndImageBased")) return "modo:" + m;
+        try {
+            return codigoCompilado("frag").contains("g_PrefEnvMap") ? "si" : "no-lee";
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private void avisarEntorno() {
+        evento("entorno", "si", envSi, "nombre", envNombre, "auto", envAuto, "fuerza", r3(envFuerza), "giro", r3(envGiro),
+                "fondo", envFondo, "listo", !envSi || sonda != null, "ms", envMs, "ancho", envEqui != null ? envEqui.w() : 0,
+                "alto", envEqui != null ? envEqui.h() : 0, "llega", llegaEntorno(), "de_la_luz", Entornos.deLaLuz(luz));
     }
 
     /** Los defines prendidos de la técnica Default, para el estado. */
@@ -1670,6 +1795,7 @@ public final class Motor extends SimpleApplication {
                 case "donde" -> avisarCamara();
                 case "bloom" -> ponerBloom(o.has("si") ? o.get("si").getAsBoolean() : null, o.has("fuerza") ? o.get("fuerza").getAsFloat() : null);
                 case "luz_ajuste" -> ajustarLuz(o);
+                case "entorno" -> ordenEntorno(o);
                 case "paneo" -> { // el botón del medio: corre el punto de mira en el plano de la pantalla
                     float k = dist * 0.0015f;
                     mira.addLocal(cam.getLeft().mult(o.get("dx").getAsFloat() * k)).addLocal(cam.getUp().mult(o.get("dy").getAsFloat() * k));
