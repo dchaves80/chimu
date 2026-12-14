@@ -8,6 +8,8 @@ Un equipo de agentes Claude en una sola ventana: Go + raylib, estética cyberpun
 
 **La bandeja (◆ INBOX).** Todo lo que tenés que elegir, contestar o verificar llega a la bandeja, nunca a una página web. Un agente la usa con `chimu elegir opciones.json` (opciones con imágenes y sonidos: el manifiesto de grupos y opciones que ya usaba Veta), `chimu preguntar "…" [--opciones "A|B|C"]` o `chimu verificar "…" [archivos…]`. La orden **queda esperando** (el agente la corre en segundo plano) hasta que respondés. El botón **◆ INBOX · N** de la barra (o Alt+I) abre la pantalla: a la izquierda lo pendiente, a la derecha cada definición con sus tarjetas. Las imágenes se ven nítidas, a escala entera; un clic abre el visor (← →, Enter elige, R tamaño real con la rueda para recorrer, Esc cierra). Los sonidos suenan con un clic, y los bucles en bucle (un adjunto también: `{"archivo": "ahora.ogg", "bucle": true}`). Suenan desde el hilo de audio, decodificados enteros: la vuelta no deja hueco y no se cortan aunque la ventana se trabe. Cada pregunta tiene «ninguna, otra vuelta» y una nota. **GO** se enciende cuando todo tiene respuesta. La respuesta le vuelve al agente que espera y queda en `<proyecto>/<rol>/elecciones/def<N>.json` (N corre por proyecto). Si el agente ya no espera, Chimu se la escribe en su consola. Lo pendiente sobrevive a cerrar Chimu: `chimu esperar <N>` vuelve a esperar y `chimu bandeja` lista lo que hay. El formato completo: `chimu elegir --help`.
 
+**El taller (⬡ SHADER LAB).** El editor de shaders y materiales para juegos en jMonkeyEngine 3, en una solapa (Alt+T). Un motor en Java (`taller/motor`) dibuja con jME fuera de pantalla, con los `.j3md` y shaders del proyecto leídos de donde están, y Chimu muestra la imagen en vivo: se elige el material y el modelo, y se gira con el mouse. Hoy está en la etapa 0; el roadmap completo (perillas, API para agentes, nodos, comparar) está en [`taller/README.md`](taller/README.md).
+
 La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
 
 ## Qué hace hoy
@@ -45,9 +47,9 @@ La interfaz está en inglés; los agentes te hablan en el idioma de tu perfil.
 
 El equipo se define en `.claude/chimu.json` (también se lee el `.claude/cuadrilla.json` de antes). `demo/` es un equipo de prueba con bash, htop y un Claude Haiku.
 
-Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+I bandeja · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
+Teclas: Alt+1…9 agente · Alt+G mosaico · Alt+I bandeja · Alt+T taller · Alt+O opciones · Ctrl+Shift+V pegar · arrastrar copia (Shift+arrastrar si el programa usa el mouse) · rueda historial · F11 pantalla.
 
-Diagnóstico: `chimu diag foto X.png | bandeja | sel N | marcar CLAVE L | nota CLAVE … | visor G I | tocar X.ogg [bucle] [oir] | parar | go` (manejar la interfaz y sacarle fotos sin mouse; ver `autoprueba.go`), `--autoprueba` (≈6 s; con `CUADRILLA_MUESTRA=x.png` guarda un recorte de la primera consola) y `--sonda <dir> <texto> <programa…>` (corre un programa sin ventana y vuelca lo que dibuja y lo que manda).
+Diagnóstico: `chimu diag foto X.png | bandeja | sel N | marcar CLAVE L | nota CLAVE … | visor G I | tocar X.ogg [bucle] [oir] | parar | go | taller [modelo X | material M | girar si|no]` (manejar la interfaz y sacarle fotos sin mouse; ver `autoprueba.go`), `--autoprueba` (≈6 s; con `CUADRILLA_MUESTRA=x.png` guarda un recorte de la primera consola) y `--sonda <dir> <texto> <programa…>` (corre un programa sin ventana y vuelca lo que dibuja y lo que manda).
 
 ## Hacia dónde va
 1. Abrís `chimu` y aparece **solo el orquestador**, latiendo en el centro, con el **listado de proyectos**.

@@ -1,0 +1,289 @@
+REQUERIMIENTO 001 · Editor visual de shaders para jMonkeyEngine, con interfaz para agentes
+=========================================================================================
+
+Fecha:        2026-12-13
+Pide:         David
+Estado:       en construcción. Roadmap y avance en taller/README.md
+              (etapa 0, la prueba del motor, hecha el 2026-12-13).
+
+
+EN UNA LÍNEA
+------------
+Un editor visual de shaders y materiales para CUALQUIER juego hecho en Java con
+jMonkeyEngine 3, que puedan usar David y los agentes de Claude (los roles de un
+equipo de Chimu). Muestra el shader tal cual se ve en el juego y deja
+cambiarlo, compararlo y elegirlo.
+
+
+DE DÓNDE SALE
+-------------
+Proyecto:     Vein Diggers (~/Work/veta), un juego de minería en primera
+              persona, en Java + jMonkeyEngine 3.10, con su equipo en Chimu
+              (orquestador, programador, tester, diseñador, sonidista,
+              integrador).
+Por qué:      en Vein Diggers los shaders los escribe el programador en GLSL y
+              el diseñador decide cómo se ven con un archivo de perillas
+              (JSON). Para ver un cambio hay que abrir el juego entero. Para
+              el brillo de las gemas hicieron falta tres vueltas de láminas
+              para que David eligiera a ciegas, y una corrección de color
+              (dos gemas se confundían a oscuras) que solo se vio midiendo.
+Lo que ya hay: el integrador del equipo armó un «banco de shaders»
+              (~/Work/veta/herramientas/banco_shaders/): una ventana en jME
+              que carga los materiales del juego, recarga en vivo, tiene
+              perillas, cambia la luz y saca fotos sin ventana. David lo
+              probó y NO es lo que tenía en mente: es una herramienta de un
+              solo juego, sin edición visual y sin interfaz para los agentes.
+              Sirve de punto de partida y de referencia de qué problemas del
+              motor ya están resueltos (ver «Lo aprendido», abajo).
+
+
+QUÉ TIENE QUE SER
+-----------------
+1. GENÉRICO. Sirve para cualquier proyecto Java con jMonkeyEngine 3, no solo
+   para Vein Diggers. Se le indica la carpeta del proyecto y encuentra solo:
+   - el sistema de construcción (Maven pom.xml o Gradle) y la versión de jME;
+   - los recursos (src/main/resources o lo que diga el proyecto): los
+     MatDefs (.j3md), los shaders (.vert, .frag, .glsllib), los .j3m, las
+     texturas y los modelos (.glb, .gltf, .j3o).
+   Lo propio de cada juego (sus clases, sus luces, sus archivos de perillas)
+   entra por un adaptador opcional, no metido en el editor.
+
+2. FIEL AL JUEGO. Lo que se ve en el editor es lo que se ve en el juego: usa
+   la misma versión de jME, los mismos .j3md y shaders del proyecto (leídos
+   de donde están, nunca copiados), la misma corrección de gamma y los mismos
+   filtros (bloom, etc.). Si un juego tiene una luz propia o un material
+   armado por código, el adaptador del juego lo provee.
+
+3. VISUAL. No solo un editor de texto:
+   - Una vista 3D en vivo con el objeto en el centro: primitivas (cubo,
+     esfera, plano, pared), cualquier modelo del proyecto, o una escena que
+     provea el adaptador. Cámara en órbita, zoom, girar solo. El modelo lo
+     elige quien usa el editor, para ver cómo se comporta el shader según la
+     forma (ver «Aclaraciones», C).
+   - Un panel de parámetros armado SOLO a partir del .j3md: cada
+     MaterialParameter con el control que le corresponde (deslizador para
+     Float, selector de color para Color/Vector4, casilla para Boolean,
+     elegir textura para Texture2D, etc.), con su valor por defecto.
+   - Edición del GLSL con resaltado, y los errores de compilación marcados en
+     la línea que corresponde (jME da el log del compilador).
+   - Edición por nodos, para quien no escribe GLSL: es el corazón del
+     editor (ver «Aclaraciones», E). jME 3 trae un sistema de «Shader Nodes»
+     (archivos .j3sn y MatDefs con ShaderNodes) que sirve de referencia.
+   - Luces de prueba: a oscuras, una linterna o lámpara desde la cámara, una
+     luz puntual (antorcha), sol con cielo; y las del juego si el adaptador
+     las da. Activar y desactivar los filtros (bloom) para comparar.
+   - Comparar: dos o más variantes una al lado de la otra (mismo objeto,
+     distintas perillas o shaders), o A/B con una tecla. También contra una
+     versión anterior del proyecto (un commit de git): el tester de
+     Vein Diggers lo hizo a mano para probar que un cambio no cambiaba nada
+     (pruebas/poc8/verificacion/fotos.sh).
+   - Entendible para quien no programa: David abrió un .frag y no entendió
+     nada. Al lado del código (o en lugar de él), cada paso explicado en
+     palabras o como cajas: «distancia al centro» → «degradé» → «× color» →
+     «pintar». Los parámetros con su nombre y para qué sirven, no `m_Fuerza`.
+
+4. EN VIVO. Al guardar un shader, un .j3md, una textura, un modelo o un JSON
+   de perillas, se recarga solo. Si el shader no compila, muestra el error y
+   sigue dibujando el último que andaba.
+
+5. CON PERILLAS. Un juego puede tener sus perillas fuera del .j3md (en
+   Vein Diggers, JSON que escribe el diseñador). El editor deja ligar
+   parámetros del material a claves de un JSON, mostrarlas como controles y
+   guardarlas en ese archivo cambiando solo esas claves.
+
+6. PARA AGENTES. Todo lo que hace la ventana se puede hacer sin ventana,
+   desde la línea de comandos (o una API local), para que un agente de
+   Claude lo use:
+   - listar los materiales, shaders y parámetros de un proyecto;
+   - compilar un material y devolver los errores con archivo y línea;
+   - poner parámetros, elegir escena, luz, cámara y filtros;
+   - sacar fotos a PNG (también un lote de tomas en una corrida);
+   - medir sobre la foto: color medio de una zona, diferencia de color
+     (ΔE) entre dos zonas, cuántos píxeles cambian entre dos tomas, si algo
+     ilumina lo que tiene al lado. Con eso el tester de Vein Diggers midió
+     que el brillo de una gema no ilumina la roca;
+   - armar directamente un `chimu elegir` con varias variantes para que
+     David elija en su bandeja, y leer lo que eligió.
+   Salidas en texto o JSON, con código de error si algo falla (nada tapado).
+
+7. DENTRO DE CHIMU. Una herramienta oficial de Chimu: se abre desde la app
+   (para David) y los roles la llaman por comando. Que no corra mientras el
+   juego está abierto si eso le pisa la compilación al que está probando
+   (en Vein Diggers la regla es «mientras David prueba, nadie corre nada»).
+
+
+LO APRENDIDO EN VEIN DIGGERS (trampas del motor ya resueltas)
+------------------------------------------------------------
+Detalle completo en anexos/vein-diggers_15-shaders.md (sección «Trampas» y
+«Receta: algo que brilla con halo») y anexos/vein-diggers_banco-de-shaders.md.
+- Los errores de un shader en jME aparecen recién al dibujar, no al crear el
+  material. Para saber si compila hay que precompilarlo
+  (renderManager.preloadScene) con y sin la técnica Glow.
+- El bloom en modo Objects usa la técnica «Glow»: un material sin ella no
+  brilla. El bloom de fábrica da un borde de unos 6 px, no un halo: para un
+  halo hizo falta un material aparte (un degradé de frente a la cámara).
+- Lo visual va en shaders, no en Java (decisión de David, D-116): el brillo
+  de las gemas de Vein Diggers pasó a dos materiales propios, Gema.j3md y
+  Halo.j3md (con su .vert, .frag y Gema.glsllib), y Java solo les pasa las
+  perillas. Son un buen primer caso para el editor: chicos, con perillas,
+  latido con g_Time y aditivos.
+- jME 3.10 corrige la gamma por defecto: los colores y PNG del diseñador
+  están en sRGB y hay que pasarlos bien (setAsSrgb / ColorSpace.sRGB), o
+  salen lavados.
+- Los materiales que vienen de un .glb llegan como PBR; sin luces PBR se ven
+  negros. El juego los cambia por Unshaded con su textura.
+- En la máquina de David el OpenGL es ES 3.2 (ANGLE sobre Vulkan): los
+  shaders se declaran GLSL150 GLSL100 e importan GLSLCompat.glsllib. Leer la
+  pantalla por defecto da negro: las fotos se sacan dibujando en un
+  FrameBuffer propio, y vienen en RGBA aunque se pida BGRA (rojo y azul
+  cruzados si se confía en el formato).
+- Fotos sin ventana: OffscreenSurface de LWJGL 3.
+- Un proyecto puede tener clases package-private: el banco las alcanza con
+  un adaptador en el mismo paquete del juego.
+
+
+FUERA DE ALCANCE (por ahora)
+----------------------------
+- Reemplazar al IDE del programador: el GLSL se sigue pudiendo editar en
+  cualquier editor; el del editor es para ver y ajustar rápido.
+- Otros motores (Godot, Unity, LibGDX). Solo jMonkeyEngine 3.
+
+
+CUÁNDO ESTÁ BIEN (primera versión)
+----------------------------------
+- Se abre con la carpeta de Vein Diggers (pruebas/poc8) y muestra sus
+  materiales (Terreno, Fosforo, FosforoMundo, Haz, Cielo, Gema, Halo) igual
+  que el juego:
+  una foto del editor y una del juego, con la misma cámara y luz, dan la
+  misma imagen.
+- Se abre con OTRO proyecto jME cualquiera (por ejemplo uno de los ejemplos
+  de jME) sin adaptador y muestra sus materiales.
+- Al romper un shader a propósito muestra el error en su línea y sigue con
+  el anterior; al arreglarlo recarga.
+- Un agente, solo por comando: cambia una perilla, saca dos fotos, mide la
+  diferencia de color entre dos gemas y le manda a David un `chimu elegir`
+  con tres variantes.
+
+
+DÓNDE MIRAR
+-----------
+- ~/Work/veta/doc/15-shaders.md: cómo se hacen los shaders en Vein Diggers
+  (copia en anexos/).
+- ~/Work/veta/herramientas/NOTAS.md, «El banco de shaders»: qué resuelve
+  el banco (copia en anexos/).
+- ~/Work/veta/herramientas/banco_shaders/: el código del banco (Java,
+  jME 3.10, con su adaptador src/vein/poc8/BancoMundo.java).
+- ~/Work/veta/pruebas/poc8/: el juego (pom.xml con las librerías;
+  src/main/resources/MatDefs y Shaders).
+- ~/Work/veta/arte/exportados/gemas_brillo.json: un archivo de perillas de
+  ejemplo (copia en anexos/).
+- ~/Work/veta/herramientas/glow/barrido.py: cómo el integrador arma una
+  lámina de variantes y la manda a la bandeja con `chimu elegir`.
+
+A FUTURO
+--------
+David piensa sumar a Vein Diggers un rol (un agente de Claude) dedicado a
+trabajar con este editor: shaders y materiales. La interfaz para agentes
+(punto 6) tiene que alcanzarle para trabajar solo, sin ventana: escribir y
+compilar shaders, ajustar perillas, sacar fotos, medir y mandarle variantes a
+David a la bandeja.
+
+
+ACLARACIONES DE DAVID (2026-12-13)
+----------------------------------
+A. UNA SOLA COSA VIVA, QUE VEN LOS DOS. El editor lo usa David y el agente lo
+   ve. No hay una parte para la persona y otra aparte para el agente: hay un
+   solo editor abierto, con un solo estado (material, perillas, luz, cámara,
+   modelo, el shader con lo que todavía no se guardó).
+   - David mueve una perilla: el agente puede preguntar «qué tiene David en
+     pantalla» y recibe los mismos valores y una foto de lo mismo que ve él.
+   - El agente cambia algo por comando: David ve la perilla moverse en su
+     ventana, en vivo.
+   - Si el shader no compila, el error lo ven los dos a la vez.
+   El punto 6 («todo sin ventana») sigue valiendo cuando no hay ventana
+   abierta; cuando la hay, los comandos actúan sobre ESA ventana.
+
+B. LA MISMA SESIÓN DEL AGENTE EN TODAS SUS VENTANAS. El editor queda atado a
+   la sesión de Claude del agente (por ejemplo, el futuro rol de shaders de
+   Vein Diggers). No arranca un Claude nuevo ni una copia: es la misma
+   conversación y la misma memoria en cualquier ventana donde aparezca ese
+   agente. Se le habla desde su consola en Chimu o desde el editor, y es el
+   mismo agente, que ya sabe lo que están mirando.
+   Una sesión de Claude no puede correr dos veces a la vez: hay UNA consola
+   real y las otras ventanas muestran esa misma.
+
+C. ELEGIR EL MODELO SOBRE EL QUE SE APLICA EL SHADER. Para ver cómo se
+   comporta el shader según la forma, David elige el objeto que lo lleva:
+   - primitivas (cubo, esfera, plano, pared, cilindro, toro…);
+   - cualquier modelo del proyecto (.glb, .gltf, .j3o);
+   - una escena que dé el adaptador del juego.
+   Se cambia de modelo sin perder el shader ni las perillas, desde la ventana
+   y por comando, y al comparar variantes se puede poner el mismo shader
+   sobre formas distintas, una al lado de la otra.
+
+D. UNA SOLAPA DE CHIMU, COMO LAS REUNIONES. El editor no es una ventana
+   aparte: es una pantalla propia dentro de Chimu, igual que la de
+   reuniones. Se activa cuando hace falta trabajar en shaders (la abre
+   David, o un agente que lo necesita, por comando, como «chimu reunion»).
+   - David invita a los agentes que quiera. Lo normal es uno solo (el rol
+     de shaders), pero pueden ser varios (el diseñador, el programador…).
+   - TODOS VEN TODO: lo que hace cada uno (David o un agente) lo ven los
+     demás en el momento: qué perilla tocó, qué modelo puso, qué shader
+     cambió, qué foto sacó, qué error dio.
+   - Cada agente invitado está con su misma sesión de siempre (punto B).
+   - El 3D lo dibuja jME fuera de pantalla y Chimu muestra la imagen; los
+     controles (perillas, modelo, luz, cámara) los dibuja Chimu.
+
+E. EL TALLER: UN EDITOR POR NODOS, COMO EL DE UNITY. La solapa del editor
+   es un taller donde se arma el material mezclando nodos y uniéndolos con
+   cables, como el Shader Graph de Unity.
+   - Nodos de todo tipo: efectos ya hechos (degradé, latido, ruido,
+     fresnel, brillo, textura…), fórmulas (una cuenta escrita a mano:
+     «a * b + 0.5»), y código de shader (un nodo con GLSL propio, para lo
+     que no exista como nodo).
+   - Cada nodo con su nombre en palabras y una vista previa chica de lo que
+     sale de él; las perillas del material son nodos de entrada.
+   - El agente arma y une nodos por la API igual que David con el mouse:
+     agrega un nodo, lo conecta, cambia un valor. David lo ve aparecer y
+     conectarse en vivo.
+   Cómo se usa, normalmente:
+   - El agente trabaja solo, sin ver nada, por la API: arma el grafo,
+     compila, saca fotos, mide.
+   - Cuando David quiere ver, le dice «vamos al editor de materiales y
+     mostrame qué hiciste». Se van los dos al taller: David ve el material
+     sobre el modelo y su grafo de nodos, el agente le explica y siguen
+     trabajando juntos ahí, cada uno tocando lo suyo y viendo lo del otro.
+
+F. NODOS PROPIOS (pedido de David al contestar d). Además de los nodos que
+   trae el editor, el especialista en shaders (un agente o una persona) puede
+   crear los suyos:
+   - Un nodo es un archivo: su nombre en palabras, para qué sirve, sus
+     entradas y salidas (con tipo y valor por defecto) y su pedazo de GLSL.
+     Los nodos que trae el editor están hechos igual: no hay nodos «de
+     fábrica» especiales.
+   - Un grupo de nodos ya unidos se puede guardar como un nodo nuevo (como
+     los «Sub Graph» de Unity).
+   - Se crean desde el taller o por la API. Al guardar el archivo, el nodo
+     aparece en la paleta de todos los que están en el taller, en vivo.
+   - Dónde viven: los del editor, en Chimu; los de un proyecto, en una
+     carpeta del proyecto (para que viajen con el juego en git).
+
+
+DECIDIDO (David, 2026-12-13)
+----------------------------
+a1  La solapa: al centro la vista 3D; a un lado perillas, material y
+    modelo; al otro las consolas de los agentes invitados; abajo el registro
+    de quién hizo qué.
+b1  El grafo se guarda en un archivo propio y el editor genera un .j3md con
+    su .vert y .frag comunes de jME. El juego no depende del editor.
+c1  Los shaders escritos a mano se abren como un solo nodo de código, y se
+    pueden ir pasando a nodos de a poco.
+d1  La primera versión trae pocos nodos, útiles para Vein Diggers: perillas,
+    color, textura, tiempo, degradé, latido, ruido, fresnel, fórmula y
+    código GLSL. Más los nodos propios (punto F).
+e1  Todo el código vive en el repositorio de Chimu: la solapa del taller en
+    Go (con el resto de la app) y el motor 3D en Java + jME, en una
+    subcarpeta. El motor tiene que ser Java porque es lo único que dibuja
+    exactamente como el juego.
+
+Contacto: David, o el orquestador de Vein Diggers (sesión veta-orquestador).

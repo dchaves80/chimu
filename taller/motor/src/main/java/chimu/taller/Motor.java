@@ -1,0 +1,448 @@
+package chimu.taller;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.jme3.app.SimpleApplication;
+import com.jme3.asset.plugins.ClasspathLocator;
+import com.jme3.asset.plugins.FileLocator;
+import com.jme3.light.AmbientLight;
+import com.jme3.light.DirectionalLight;
+import com.jme3.material.MatParam;
+import com.jme3.material.Material;
+import com.jme3.math.ColorRGBA;
+import com.jme3.math.FastMath;
+import com.jme3.math.Quaternion;
+import com.jme3.math.Vector2f;
+import com.jme3.math.Vector3f;
+import com.jme3.post.FilterPostProcessor;
+import com.jme3.post.SceneProcessor;
+import com.jme3.post.filters.BloomFilter;
+import com.jme3.profile.AppProfiler;
+import com.jme3.renderer.RenderManager;
+import com.jme3.renderer.ViewPort;
+import com.jme3.renderer.queue.RenderQueue;
+import com.jme3.scene.Geometry;
+import com.jme3.scene.Mesh;
+import com.jme3.scene.shape.Box;
+import com.jme3.scene.shape.Cylinder;
+import com.jme3.scene.shape.Quad;
+import com.jme3.scene.shape.Sphere;
+import com.jme3.scene.shape.Torus;
+import com.jme3.shader.VarType;
+import com.jme3.system.AppSettings;
+import com.jme3.system.JmeContext;
+import com.jme3.texture.FrameBuffer;
+import com.jme3.texture.Image;
+import com.jme3.util.BufferUtils;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * El motor del taller de Chimu (etapa 0): jME dibuja fuera de pantalla, en un FrameBuffer propio, y deja cada cuadro
+ * en memoria compartida para que Chimu lo muestre en su solapa.
+ *
+ * <p>Memoria compartida (little endian), un archivo en /dev/shm que crea el motor:
+ * <pre>
+ *   0  "CHTL"          4  versión (1)      8  seq (u64, se escribe último)
+ *  16  slot (0|1)     20  ancho           24  alto           28..63 reservado
+ *  64  slot 0: ANCHO_MAX × ALTO_MAX × 4 (RGBA8, sRGB, de abajo hacia arriba, como lo da OpenGL)
+ *  64 + TAM_SLOT: slot 1
+ * </pre>
+ * El motor escribe el cuadro en el slot que no es el último y recién después actualiza la cabecera. Chimu lee seq,
+ * copia el slot y vuelve a leer seq: si avanzó más de uno, el slot pudo pisarse y descarta la copia.
+ *
+ * <p>Órdenes: una línea JSON por la entrada estándar ({"cmd": "…", …}). Eventos: una línea JSON por la salida estándar
+ * ({"ev": "…", …}). Si la entrada se cierra (Chimu se fue), el motor termina.
+ */
+public final class Motor extends SimpleApplication {
+
+    static final int ANCHO_MAX = 3840, ALTO_MAX = 2160;
+    static final long TAM_SLOT = (long) ANCHO_MAX * ALTO_MAX * 4;
+    static final int CABECERA = 64;
+    static final Gson GSON = new Gson();
+
+    // ---------- opciones ----------
+    private Path shm;
+    private int ancho = 960, alto = 540;
+    private final List<Path> recursos = new ArrayList<>();
+    private String material = "";
+    private final Map<String, String> params = new LinkedHashMap<>();
+    private String modelo = "cubo";
+
+    // ---------- estado ----------
+    private MappedByteBuffer mem;
+    private long seq;
+    private FrameBuffer fb;
+    private ByteBuffer lectura;
+    private FilterPostProcessor fpp;
+    private Captura captura;
+    private Geometry geo;
+    private Material mat;
+    private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
+    private boolean girar = true, pausa;
+    private int cuadrosSeg;
+    private double leerMsSeg;
+    private float reloj;
+
+    public static void main(String[] args) throws Exception {
+        Motor m = new Motor();
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            switch (a) {
+                case "--shm" -> m.shm = Path.of(args[++i]);
+                case "--ancho" -> m.ancho = Integer.parseInt(args[++i]);
+                case "--alto" -> m.alto = Integer.parseInt(args[++i]);
+                case "--recursos" -> m.recursos.add(Path.of(args[++i]));
+                case "--material" -> m.material = args[++i];
+                case "--modelo" -> m.modelo = args[++i];
+                case "--param" -> {
+                    String[] kv = args[++i].split("=", 2);
+                    if (kv.length != 2) falla("--param va como CLAVE=VALOR: " + args[i]);
+                    m.params.put(kv[0], kv[1]);
+                }
+                default -> falla("no conozco «" + a + "»");
+            }
+        }
+        if (m.shm == null) falla("falta --shm");
+        m.ancho = acotar(m.ancho, 16, ANCHO_MAX);
+        m.alto = acotar(m.alto, 16, ALTO_MAX);
+        m.abrirMemoria();
+
+        AppSettings s = new AppSettings(true);
+        s.setResolution(m.ancho, m.alto);
+        s.setGammaCorrection(true);
+        s.setFrameRate(60);
+        s.setVSync(false);
+        s.setAudioRenderer(null); // el taller no suena
+        m.setSettings(s);
+        m.setShowSettings(false);
+        m.setPauseOnLostFocus(false);
+        m.start(JmeContext.Type.OffscreenSurface);
+    }
+
+    static void falla(String msg) {
+        evento("error", "msg", msg, "fatal", true);
+        System.err.println("motor: " + msg);
+        System.exit(2);
+    }
+
+    static int acotar(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    /** Una línea JSON a la salida estándar: {"ev": nombre, k1: v1, …}. */
+    static synchronized void evento(String nombre, Object... kv) {
+        JsonObject o = new JsonObject();
+        o.addProperty("ev", nombre);
+        for (int i = 0; i + 1 < kv.length; i += 2) o.add((String) kv[i], GSON.toJsonTree(kv[i + 1]));
+        System.out.println(GSON.toJson(o));
+        System.out.flush();
+    }
+
+    private void abrirMemoria() throws Exception {
+        long tam = CABECERA + 2 * TAM_SLOT;
+        Files.deleteIfExists(shm);
+        try (RandomAccessFile f = new RandomAccessFile(shm.toFile(), "rw")) {
+            f.setLength(tam); // en tmpfs es disperso: solo ocupa lo que se escribe
+            mem = f.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, tam);
+        }
+        mem.order(ByteOrder.LITTLE_ENDIAN);
+        mem.put(0, "CHTL".getBytes(StandardCharsets.US_ASCII));
+        mem.putInt(4, 1);
+        mem.putLong(8, 0);
+    }
+
+    // ---------- arranque ----------
+
+    @Override
+    public void simpleInitApp() {
+        setDisplayStatView(false);
+        setDisplayFps(false);
+        if (flyCam != null) flyCam.setEnabled(false);
+        // los recursos del proyecto, leídos de donde están; el classpath (Common/… de jME) al final
+        assetManager.unregisterLocator("/", ClasspathLocator.class);
+        for (Path r : recursos) assetManager.registerLocator(r.toString(), FileLocator.class);
+        assetManager.registerLocator("/", ClasspathLocator.class);
+
+        viewPort.setBackgroundColor(new ColorRGBA(0.012f, 0.012f, 0.02f, 1));
+        AmbientLight amb = new AmbientLight(new ColorRGBA(0.22f, 0.22f, 0.26f, 1));
+        DirectionalLight sol = new DirectionalLight(new Vector3f(-0.5f, -0.8f, -0.4f).normalizeLocal(), ColorRGBA.White.mult(1.1f));
+        rootNode.addLight(amb);
+        rootNode.addLight(sol);
+
+        armarSalida(ancho, alto);
+        ponerModelo(modelo);
+        ponerMaterial(material, params);
+        lectorDeOrdenes();
+        evento("listo", "ancho", ancho, "alto", alto, "shm", shm.toString(),
+                "renderer", String.valueOf(renderer.getCaps().contains(com.jme3.renderer.Caps.OpenGLES30) ? "gles3" : "gl"));
+    }
+
+    /** El FrameBuffer propio (sRGB, como el juego), el bloom y la captura, al tamaño dado. */
+    private void armarSalida(int w, int h) {
+        if (captura != null) viewPort.removeProcessor(captura);
+        if (fpp != null) viewPort.removeProcessor(fpp);
+        ancho = w;
+        alto = h;
+        fb = new FrameBuffer(w, h, 1);
+        fb.setDepthTarget(FrameBuffer.FrameBufferTarget.newTarget(Image.Format.Depth));
+        fb.addColorTarget(FrameBuffer.FrameBufferTarget.newTarget(Image.Format.RGBA8));
+        fb.setSrgb(true);
+        viewPort.setOutputFrameBuffer(fb);
+        cam.resize(w, h, true);
+        cam.setFrustumPerspective(40f, (float) w / h, 0.05f, 200f);
+        lectura = BufferUtils.createByteBuffer(w * h * 4);
+        fpp = new FilterPostProcessor(assetManager);
+        BloomFilter bloom = new BloomFilter(BloomFilter.GlowMode.Objects);
+        bloom.setBloomIntensity(2.0f);
+        fpp.addFilter(bloom);
+        viewPort.addProcessor(fpp);
+        captura = new Captura();
+        viewPort.addProcessor(captura); // después del bloom: lee lo que quedó en fb
+    }
+
+    private void ponerModelo(String nombre) {
+        Mesh m;
+        Quaternion rot = new Quaternion();
+        Vector3f desp = new Vector3f();
+        switch (nombre) {
+            case "esfera" -> m = new Sphere(48, 64, 0.7f);
+            case "plano" -> { m = new Quad(1.4f, 1.4f); desp.set(-0.7f, -0.7f, 0); }
+            case "cilindro" -> { m = new Cylinder(24, 64, 0.5f, 1.2f, true); rot.fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X); }
+            case "toro" -> { m = new Torus(64, 32, 0.22f, 0.6f); rot.fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X); }
+            case "cubo" -> m = new Box(0.55f, 0.55f, 0.55f);
+            default -> { evento("error", "msg", "no conozco el modelo «" + nombre + "»"); return; }
+        }
+        Material actual = geo != null ? geo.getMaterial() : null;
+        if (geo != null) geo.removeFromParent();
+        geo = new Geometry(nombre, m);
+        if (!desp.equals(Vector3f.ZERO)) {
+            // la malla del plano empieza en una esquina: se la corre para que gire alrededor de su centro
+            m.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, desplazar(m, desp));
+            m.updateBound();
+        }
+        geo.setLocalRotation(rot);
+        if (actual != null) geo.setMaterial(actual);
+        rootNode.attachChild(geo);
+        modelo = nombre;
+        evento("modelo", "nombre", nombre);
+    }
+
+    private static float[] desplazar(Mesh m, Vector3f d) {
+        var b = (java.nio.FloatBuffer) m.getBuffer(com.jme3.scene.VertexBuffer.Type.Position).getData();
+        float[] p = new float[b.limit()];
+        b.rewind();
+        b.get(p);
+        for (int i = 0; i < p.length; i += 3) { p[i] += d.x; p[i + 1] += d.y; p[i + 2] += d.z; }
+        return p;
+    }
+
+    /** Carga el material (un .j3md del proyecto o de jME) con sus perillas y lo precompila con y sin Glow. */
+    private void ponerMaterial(String def, Map<String, String> ps) {
+        Material nuevo;
+        try {
+            if (def == null || def.isEmpty()) {
+                nuevo = new Material(assetManager, "Common/MatDefs/Light/Lighting.j3md");
+                nuevo.setBoolean("UseMaterialColors", true);
+                nuevo.setColor("Diffuse", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
+                nuevo.setColor("Ambient", new ColorRGBA().setAsSrgb(0.75f, 0.78f, 0.82f, 1));
+                nuevo.setColor("Specular", ColorRGBA.White);
+                nuevo.setFloat("Shininess", 32f);
+            } else {
+                nuevo = new Material(assetManager, def);
+            }
+            for (var e : ps.entrySet()) ponerParam(nuevo, e.getKey(), e.getValue());
+            Material viejo = geo.getMaterial();
+            geo.setMaterial(nuevo);
+            try {
+                renderManager.preloadScene(geo);
+                for (var t : nuevo.getMaterialDef().getTechniqueDefsNames()) {
+                    if (t.equals("Glow")) { nuevo.selectTechnique("Glow", renderManager); renderManager.preloadScene(geo); }
+                }
+                nuevo.selectTechnique("Default", renderManager);
+            } catch (Exception ex) {
+                if (viejo != null) geo.setMaterial(viejo);
+                throw ex;
+            }
+        } catch (Exception ex) {
+            evento("error", "msg", "el material no compila: " + ex.getMessage(), "material", def);
+            // sigue el último que andaba; si no había ninguno (el primero), el de luces de jME
+            if (geo.getMaterial() == null || geo.getMaterial().getMaterialDef().getAssetName().equals(def)) {
+                if (def != null && !def.isEmpty()) ponerMaterial("", Map.of());
+            }
+            return;
+        }
+        mat = geo.getMaterial();
+        material = def == null ? "" : def;
+        evento("material", "def", material.isEmpty() ? "Common/MatDefs/Light/Lighting.j3md" : material);
+    }
+
+    private static void ponerParam(Material m, String k, String v) {
+        MatParam p = m.getMaterialDef().getMaterialParam(k);
+        if (p == null) throw new IllegalArgumentException("el material no tiene la perilla «" + k + "»");
+        VarType t = p.getVarType();
+        switch (t) {
+            case Float -> m.setFloat(k, Float.parseFloat(v));
+            case Int -> m.setInt(k, Integer.parseInt(v));
+            case Boolean -> m.setBoolean(k, Boolean.parseBoolean(v));
+            case Vector4 -> m.setColor(k, color(v));
+            case Vector3 -> { float[] f = flotantes(v, 3); m.setVector3(k, new Vector3f(f[0], f[1], f[2])); }
+            case Vector2 -> { float[] f = flotantes(v, 2); m.setVector2(k, new Vector2f(f[0], f[1])); }
+            default -> throw new IllegalArgumentException("todavía no sé poner una perilla de tipo " + t + " («" + k + "»)");
+        }
+    }
+
+    /** "#rrggbb" o "#rrggbbaa" en sRGB (como los escribe un diseñador), o "r g b a" ya en lineal. */
+    private static ColorRGBA color(String v) {
+        if (v.startsWith("#")) {
+            String h = v.substring(1);
+            float r = Integer.parseInt(h.substring(0, 2), 16) / 255f;
+            float g = Integer.parseInt(h.substring(2, 4), 16) / 255f;
+            float b = Integer.parseInt(h.substring(4, 6), 16) / 255f;
+            float a = h.length() >= 8 ? Integer.parseInt(h.substring(6, 8), 16) / 255f : 1f;
+            return new ColorRGBA().setAsSrgb(r, g, b, a);
+        }
+        float[] f = flotantes(v, 4);
+        return new ColorRGBA(f[0], f[1], f[2], f[3]);
+    }
+
+    private static float[] flotantes(String v, int n) {
+        String[] p = v.trim().split("[\\s,]+");
+        if (p.length != n) throw new IllegalArgumentException("se esperaban " + n + " números: «" + v + "»");
+        float[] f = new float[n];
+        for (int i = 0; i < n; i++) f[i] = Float.parseFloat(p[i]);
+        return f;
+    }
+
+    // ---------- cada cuadro ----------
+
+    @Override
+    public void simpleUpdate(float tpf) {
+        if (pausa) {
+            try { Thread.sleep(50); } catch (InterruptedException ignored) { }
+            return;
+        }
+        if (girar) yaw += tpf * 0.45f;
+        pitch = FastMath.clamp(pitch, -1.45f, 1.45f);
+        dist = FastMath.clamp(dist, 1.4f, 40f); // los modelos miden ~1,4 m: más cerca, la cámara queda adentro
+        float cp = FastMath.cos(pitch);
+        cam.setLocation(new Vector3f(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
+        cam.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
+        reloj += tpf;
+        if (reloj >= 1f) {
+            evento("stats", "fps", cuadrosSeg, "leer_ms", cuadrosSeg > 0 ? Math.round(leerMsSeg / cuadrosSeg * 100) / 100.0 : 0);
+            reloj -= 1f;
+            cuadrosSeg = 0;
+            leerMsSeg = 0;
+        }
+    }
+
+    /** Después del bloom: lee el FrameBuffer y lo deja en la memoria compartida. */
+    private final class Captura implements SceneProcessor {
+        private RenderManager rm;
+        @Override public void initialize(RenderManager rm, ViewPort vp) { this.rm = rm; }
+        @Override public void reshape(ViewPort vp, int w, int h) { }
+        @Override public boolean isInitialized() { return rm != null; }
+        @Override public void preFrame(float tpf) { }
+        @Override public void postQueue(RenderQueue rq) { }
+        @Override public void postFrame(FrameBuffer out) {
+            if (pausa) return;
+            long t0 = System.nanoTime();
+            lectura.clear();
+            // RGBA y no BGRA: ANGLE devuelve RGBA aunque se le pida BGRA (lo aprendido en Vein Diggers)
+            rm.getRenderer().readFrameBufferWithFormat(fb, lectura, Image.Format.RGBA8);
+            int slot = (int) ((seq + 1) & 1);
+            int n = ancho * alto * 4;
+            mem.put((int) (CABECERA + slot * TAM_SLOT), lectura, 0, n);
+            mem.putInt(16, slot);
+            mem.putInt(20, ancho);
+            mem.putInt(24, alto);
+            VarHandle.releaseFence();
+            seq++;
+            mem.putLong(8, seq);
+            leerMsSeg += (System.nanoTime() - t0) / 1e6;
+            cuadrosSeg++;
+        }
+        @Override public void cleanup() { }
+        @Override public void setProfiler(AppProfiler p) { }
+    }
+
+    // ---------- órdenes ----------
+
+    private void lectorDeOrdenes() {
+        Thread t = new Thread(() -> {
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+                String l;
+                while ((l = in.readLine()) != null) {
+                    if (l.isBlank()) continue;
+                    JsonObject o;
+                    try {
+                        o = GSON.fromJson(l, JsonObject.class);
+                    } catch (Exception e) {
+                        evento("error", "msg", "orden ilegible: " + l);
+                        continue;
+                    }
+                    enqueue(() -> atender(o));
+                }
+            } catch (Exception ignored) {
+            }
+            // se cerró la entrada: Chimu ya no está
+            enqueue(() -> stop());
+        }, "ordenes");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void atender(JsonObject o) {
+        String cmd = o.has("cmd") ? o.get("cmd").getAsString() : "";
+        try {
+            switch (cmd) {
+                case "tam" -> {
+                    int w = acotar(o.get("ancho").getAsInt(), 16, ANCHO_MAX), h = acotar(o.get("alto").getAsInt(), 16, ALTO_MAX);
+                    if (w != ancho || h != alto) armarSalida(w, h);
+                }
+                case "orbita" -> {
+                    yaw += o.get("dx").getAsFloat();
+                    pitch += o.get("dy").getAsFloat();
+                }
+                case "zoom" -> dist *= o.get("f").getAsFloat();
+                case "girar" -> girar = o.get("si").getAsBoolean();
+                case "pausa" -> pausa = o.get("si").getAsBoolean();
+                case "modelo" -> ponerModelo(o.get("nombre").getAsString());
+                case "material" -> {
+                    Map<String, String> ps = new LinkedHashMap<>();
+                    if (o.has("params")) for (var e : o.getAsJsonObject("params").entrySet()) ps.put(e.getKey(), e.getValue().getAsString());
+                    ponerMaterial(o.has("def") ? o.get("def").getAsString() : "", ps);
+                }
+                case "param" -> {
+                    ponerParam(mat, o.get("k").getAsString(), o.get("v").getAsString());
+                    evento("param", "k", o.get("k").getAsString(), "v", o.get("v").getAsString());
+                }
+                case "salir" -> stop();
+                default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
+            }
+        } catch (Exception e) {
+            evento("error", "msg", cmd + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void destroy() {
+        super.destroy();
+        try { Files.deleteIfExists(shm); } catch (Exception ignored) { }
+        evento("fin");
+        System.exit(0);
+    }
+}

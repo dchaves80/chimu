@@ -79,6 +79,9 @@ type App struct {
 	recorte    rl.Rectangle // área visible para los clics de este panel
 	clicTomado bool
 	fotoPend   string // diagnóstico: `chimu diag foto X.png` guarda el próximo cuadro
+	// el taller (⬡ SHADER LAB): el editor de shaders (taller.go)
+	tal      *Taller
+	vistaTal bool
 }
 
 func valor(args []string, flag string) string {
@@ -181,6 +184,7 @@ func main() {
 	}
 	a.interrumpirReunion("se cerró Chimu")
 	a.cerrarBandeja("Chimu closed")
+	a.cerrarTaller()
 	if a.socket != nil {
 		a.socket.Close()
 		os.Remove(rutaSocket())
@@ -220,6 +224,7 @@ func (a *App) cuadro() {
 	a.atenderPerdidas()
 	a.pasoSonido()
 	a.pasoReunion()
+	a.pasoTaller(dt)
 	for _, f := range []*Fuente{a.fT, a.fTb, a.fTm, a.fTmb, a.fUI, a.fUIc, a.fTit} {
 		f.Actualizar()
 	}
@@ -276,6 +281,24 @@ func (a *App) cuadro() {
 			a.dibujarVisor(W, H)
 		}
 		if a.aviso != "" && a.t < a.avisoHasta && a.visor == nil {
+			w := a.fUI.Medir(a.aviso) + 40
+			chaflan(W/2-w/2, top+20, w, 40, 8, rl.Color{40, 0, 12, 240}, rojoNeon)
+			a.fUI.Texto(a.aviso, W/2-w/2+20, top+30, textoUI)
+		}
+		a.finCuadro()
+		return
+	}
+
+	if a.vistaTal && !a.casa {
+		a.entradaTaller()
+	}
+	if a.vistaTal && !a.casa {
+		rl.BeginDrawing()
+		fondo(int32(W), int32(H), a.t)
+		a.barraSuperior(W, top, evs)
+		a.cuadroTaller(W, H, top, pie)
+		a.pie(W, H, pie, git)
+		if a.aviso != "" && a.t < a.avisoHasta {
 			w := a.fUI.Medir(a.aviso) + 40
 			chaflan(W/2-w/2, top+20, w, 40, 8, rl.Color{40, 0, 12, 240}, rojoNeon)
 			a.fUI.Texto(a.aviso, W/2-w/2+20, top+30, textoUI)
@@ -357,7 +380,8 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 		x += a.botonCasa(x, 11) + 16
 		x += a.fUI.Texto("//  "+mayus(a.conf.Titulo), x, 19, textoUI) + 24
 		x += a.botonReunion(x, 11) + 12
-		a.botonBandeja(x, 11)
+		x += a.botonBandeja(x, 11) + 12
+		x += a.botonTaller(x, 11) + 24
 	}
 	// contadores
 	trab, linea := 0, 0
@@ -370,7 +394,7 @@ func (a *App) barraSuperior(W, h float32, evs []Evento) {
 		}
 	}
 	s := fmt.Sprintf("%d ONLINE  ·  %d WORKING", linea, trab)
-	cx := W/2 - a.fUI.Medir(s)/2
+	cx := float32(math.Max(float64(W/2-a.fUI.Medir(s)/2), float64(x))) // sin pisar los botones
 	a.fUI.Texto(s, cx, 19, cianNeon)
 	hora := time.Now().Format("15:04:05")
 	hx := W - a.fTit.Medir(hora) - 20
@@ -382,10 +406,17 @@ func (a *App) pie(W, H, h float32, git []string) {
 	y := H - h
 	rl.DrawRectangle(0, int32(y), int32(W), int32(h), rl.Color{8, 0, 6, 255})
 	rl.DrawRectangle(0, int32(y), int32(W), 1, rl.Color{255, 0, 64, 120})
-	ay := "ALT+1…9 AGENT   ALT+G GRID   CTRL+SHIFT+V PASTE   DRAG: COPY   WHEEL: SCROLLBACK   ALT+O OPTIONS   F11 FULLSCREEN"
-	a.fUIc.Texto(ay, 16, y+8, tenue)
+	ay := "ALT+1…9 AGENT   ALT+G GRID   ALT+T SHADER LAB   CTRL+SHIFT+V PASTE   DRAG: COPY   WHEEL: SCROLLBACK   ALT+O OPTIONS   F11 FULLSCREEN"
+	libre := W - 16 - a.fUIc.Texto(ay, 16, y+8, tenue) - 40
 	if len(git) > 0 {
 		s := "⎇ " + git[0]
+		if a.fUIc.Medir(s) > libre { // que no pise la ayuda: se corta con «…»
+			r := []rune(s)
+			for len(r) > 4 && a.fUIc.Medir(string(r)+"…") > libre {
+				r = r[:len(r)-1]
+			}
+			s = string(r) + "…"
+		}
 		a.fUIc.Texto(s, W-a.fUIc.Medir(s)-16, y+8, rl.Color{255, 159, 67, 220})
 	}
 }
@@ -658,6 +689,9 @@ func (a *App) entradaReunion() {
 		if rl.IsKeyPressed(rl.KeyI) {
 			a.alternarBandeja()
 		}
+		if rl.IsKeyPressed(rl.KeyT) {
+			a.alternarTaller()
+		}
 		for rl.GetCharPressed() != 0 {
 		}
 		return
@@ -704,6 +738,9 @@ func (a *App) entrada(areaDer rl.Rectangle) {
 	}
 	if alt && rl.IsKeyPressed(rl.KeyI) {
 		a.alternarBandeja()
+	}
+	if alt && rl.IsKeyPressed(rl.KeyT) && !a.casa {
+		a.alternarTaller()
 	}
 	if a.teclearChat() { // turno de la persona en la reunión: el teclado va a su chat
 		return

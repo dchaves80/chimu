@@ -1,0 +1,107 @@
+# El taller · editor de shaders y materiales de Chimu
+
+Un editor visual de shaders y materiales para **cualquier juego hecho en Java con jMonkeyEngine 3**, adentro de Chimu. Lo usa la persona y lo ven (y lo usan) los agentes: todos ven todo lo que hacen los demás, en vivo.
+
+El pedido completo, con las aclaraciones y lo decidido: [`requerimientos/req001-editor-de-shaders/REQUERIMIENTO.txt`](../requerimientos/req001-editor-de-shaders/REQUERIMIENTO.txt).
+
+## La idea en corto
+
+- **Una solapa de Chimu**, como la de reuniones: **⬡ SHADER LAB** en la barra (o Alt+T). La abre la persona, o un agente que necesita trabajar.
+- **Se invita a quien haga falta.** Lo normal es un agente, el especialista en shaders, pero pueden ser varios. Cada uno entra **con su misma sesión de siempre**: es el mismo Claude que tiene su consola en Chimu, no una copia.
+- **Un solo estado, que ven todos.** El material, el modelo, las perillas, la luz, la cámara y el grafo son uno solo. Si la persona mueve una perilla, el agente la ve. Si el agente une dos nodos por la API, la persona los ve unirse.
+- **El agente trabaja sin pantalla** por la API (comandos `chimu taller …`). Cuando la persona dice «vamos al editor y mostrame qué hiciste», se van los dos a la solapa.
+- **Por nodos, como el Shader Graph de Unity:** efectos ya hechos, fórmulas y código GLSL, unidos con cables. El especialista puede **crear sus propios nodos**.
+- **Se elige el modelo** sobre el que va el material (primitivas, modelos del proyecto, una escena del juego), para ver cómo se comporta según la forma.
+- **Fiel al juego:** usa la misma versión de jME, los mismos `.j3md` y shaders del proyecto (leídos de donde están), la misma gamma y los mismos filtros.
+
+## Cómo está hecho
+
+Dos partes, las dos en este repositorio (decisión e1):
+
+| Parte | Lenguaje | Qué hace |
+|---|---|---|
+| La solapa (`taller.go`, en la raíz de Chimu) | Go + raylib | Dibuja la vista, el panel, el grafo, las consolas y el registro. Recibe los clics y los comandos de los agentes. Es dueña del estado. |
+| El motor (`taller/motor/`) | Java + jME 3 | Carga los materiales del proyecto, compila los shaders y dibuja fuera de pantalla. Tiene que ser Java: es lo único que dibuja exactamente como el juego. |
+
+Hablan así:
+- **Imagen:** el motor dibuja en un FrameBuffer propio y deja cada cuadro en memoria compartida (`/dev/shm`). Chimu lo copia a una textura. No pasa por un socket ni por un PNG.
+- **Órdenes:** Chimu le manda al motor una línea JSON por orden, por la entrada estándar (girar, acercar, modelo, perilla…). El motor contesta por la salida estándar (listo, compiló, error en tal línea).
+
+## Roadmap
+
+Cada etapa termina con algo que se puede usar y probar. El diseño técnico fino de cada una se hace al empezarla, con lo aprendido en la anterior.
+
+### Etapa 0 · La prueba del motor ← *hecha, falta que la pruebe David*
+Lo único que puede fallar de verdad: que jME dibuje fuera de pantalla y Chimu muestre la imagen fluida, en la máquina de David (OpenGL ES 3.2, ANGLE sobre Vulkan).
+- [x] El motor en Java: superficie sin ventana, FrameBuffer propio sRGB con bloom, cuadros a memoria compartida.
+- [x] La solapa **⬡ SHADER LAB** en Chimu (Alt+T), con la vista 3D en vivo.
+- [x] Un material real de Vein Diggers (la Gema) sobre una primitiva, y la lista de los `.j3md` del proyecto.
+- [x] Girar con el mouse, acercar con la rueda, cambiar de primitiva (cubo, esfera, plano, cilindro, toro).
+- [x] Medido: cuadros por segundo del motor y del lado de Chimu.
+
+**Medido el 2026-12-13** en la máquina de David (OpenGL ES 3.2, ANGLE sobre Vulkan), con la vista a 1018×1027:
+
+| | |
+|---|---|
+| Cuadros del motor | 60 por segundo (tope fijado en 60) |
+| Cuadros nuevos en la solapa | 59–60 por segundo |
+| Leer el cuadro de la placa (`glReadPixels`) | 2,1–2,8 ms (0,75 ms a 640×360) |
+| Del clic en la solapa al primer cuadro | 1,3 s con el motor ya compilado; ~6,5 s si tiene que compilarlo |
+
+Lo que quedó probado de paso:
+- Los colores llegan bien (sin el rojo y el azul cruzados) y la imagen, derecha.
+- Un shader roto no tira el motor: avisa el error con el archivo y la línea, y sigue el último material que andaba (o el de luces de jME, si era el primero). La línea es la del shader ya armado con sus `#import`; llevarla a la línea del archivo es de la etapa 1.
+- Al cerrar Chimu se cierra el motor y se borra la memoria compartida. Con la solapa cerrada, el motor deja de dibujar.
+
+**Cómo probarla:** abrí un proyecto en Chimu y apretá **⬡ SHADER LAB** (o Alt+T). Busca sola la carpeta `src/main/resources` con `MatDefs` que se tocó último. Para probarla con un proyecto sin jME (como `demo`): `CHIMU_TALLER_RECURSOS=~/Work/veta/pruebas/poc8/src/main/resources chimu demo`. Por comando: `chimu diag taller [modelo X | material M.j3md | girar si|no]`.
+
+**Lo que la etapa 0 todavía no hace:** las perillas (la gema abre con las de muestra del rubí), los materiales que necesitan texturas o datos del juego se ven negros (Terreno, por ejemplo), la versión de jME es fija (3.10) y los recursos se eligen por fecha, no leyendo el `pom.xml`. Todo eso es la etapa 1.
+
+**Cuándo está:** David abre la solapa y ve la gema latiendo sobre un cubo, la gira con el mouse y cambia de forma, sin tirones.
+
+### Etapa 1 · El taller con un material
+- Abrir cualquier proyecto jME: encontrar el sistema de construcción (Maven o Gradle), la versión de jME y los recursos (`.j3md`, shaders, `.j3m`, texturas, modelos).
+- Lista de materiales del proyecto; elegir uno.
+- Elegir el modelo: primitivas y cualquier modelo del proyecto (`.glb`, `.gltf`, `.j3o`).
+- Panel de perillas armado solo a partir del `.j3md`: el control que corresponde a cada tipo (deslizador, color, casilla, textura), con su valor por defecto.
+- Luces de prueba (a oscuras, lámpara desde la cámara, antorcha, sol con cielo) y bloom prendido o apagado.
+- Recarga en vivo al guardar un shader, un `.j3md`, una textura o un modelo. Si no compila: el error en su archivo y línea, y sigue el último que andaba.
+- Perillas ligadas a un JSON del juego (como `gemas_brillo.json`), guardando solo esas claves.
+
+**Cuándo está:** se abre Vein Diggers (`pruebas/poc8`) y muestra sus materiales (Terreno, Fosforo, FosforoMundo, Haz, Cielo, Gema, Halo) igual que el juego, y se abre un ejemplo de jME sin adaptador. Al romper un shader se ve el error en su línea y sigue el anterior.
+
+### Etapa 2 · Los agentes en el taller
+- La API completa por comando (`chimu taller …`), con salida en texto o JSON y código de error: listar, abrir, poner perillas, modelo, luz, cámara y filtros, compilar.
+- **Sin pantalla:** si la solapa no está abierta, el agente igual trabaja (el motor corre solo).
+- Fotos a PNG, también en lote.
+- Medir sobre la foto: color medio de una zona, ΔE entre dos zonas, píxeles que cambian entre dos tomas, si algo ilumina lo de al lado.
+- Armar un `chimu elegir` con variantes para la bandeja y leer lo que eligió la persona.
+- **Invitar agentes** a la solapa (a1): a un lado sus consolas, las de siempre, y abajo el registro de quién hizo qué, como el acta de las reuniones.
+- «Qué tiene la persona en pantalla»: el agente pide el estado y una foto de lo mismo que se ve.
+
+**Cuándo está:** un agente, solo por comando, cambia una perilla, saca dos fotos, mide la diferencia de color entre dos gemas y le manda a David un `chimu elegir` con tres variantes. Con la solapa abierta, David ve cada paso.
+
+### Etapa 3 · Los nodos
+- El grafo en un archivo propio; el taller genera un `.j3md` con su `.vert` y `.frag` comunes de jME. El juego no depende del editor (b1).
+- El editor de grafos en la solapa: cajas, cables, vista previa chica en cada nodo, nombres en palabras.
+- Los nodos de la primera versión (d1): perillas, color, textura, tiempo, degradé, latido, ruido, fresnel, fórmula y código GLSL.
+- **Nodos propios:** un nodo es un archivo (nombre, para qué sirve, entradas y salidas con tipo y valor por defecto, y su pedazo de GLSL). Los del editor están hechos igual. Un grupo de nodos se guarda como un nodo nuevo. Los del proyecto viven en una carpeta del proyecto.
+- Los shaders escritos a mano se abren como un solo nodo de código, y se pueden ir pasando a nodos (c1).
+- Los agentes arman y unen nodos por la API, y la persona los ve aparecer.
+
+**Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
+
+### Etapa 4 · Comparar
+- Variantes una al lado de la otra (mismo modelo, otras perillas o shaders), o A/B con una tecla.
+- El mismo material sobre varias formas a la vez.
+- Contra una versión anterior del proyecto (un commit de git).
+- Cada paso del shader explicado en palabras, para quien no programa.
+
+**Cuándo está:** David compara tres variantes de la gema, y la de hoy contra la de ayer, sin salir del taller.
+
+## Reglas que ya sabemos (de Vein Diggers)
+- Los errores de un shader en jME aparecen recién al dibujar: para saber si compila hay que precompilar (`preload`) con y sin la técnica Glow.
+- Sin la técnica «Glow» un material no brilla con el bloom en modo Objects.
+- jME 3.10 corrige la gamma: los colores del diseñador están en sRGB y hay que pasarlos bien, o salen lavados.
+- En la máquina de David leer la pantalla da negro: se dibuja en un FrameBuffer propio y se lee como RGBA (aunque se pida BGRA, llega RGBA).
+- Mientras alguien prueba el juego, no se compila nada encima de su `target/` (D-072 de Vein Diggers). El motor del taller no compila el juego: lee los recursos de donde están.

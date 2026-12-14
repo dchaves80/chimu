@@ -131,6 +131,7 @@ func (a *App) finCuadro() {
 //	chimu diag visor G I          abre el visor en la imagen I del grupo G
 //	chimu diag tocar X.ogg [bucle] [oir]   prueba el audio: en silencio salvo con «oir»
 //	chimu diag parar              corta lo que suena
+//	chimu diag taller [modelo X | material M.j3md | girar si|no]   la solapa del taller
 //	chimu diag scroll PX          baja el detalle
 //	chimu diag go                 aprieta GO
 func (a *App) diag(args []string) string {
@@ -169,6 +170,28 @@ func (a *App) diag(args []string) string {
 		return fmt.Sprintf("playing: %v (loop %v, %d frames)", mezcla.sigue(a.voz), bucle, len(a.voz.m)/a.voz.canales)
 	case "parar":
 		a.pararSonido()
+		return "ok"
+	case "taller": // diag taller [modelo X | material M.j3md | girar si|no]: la solapa del taller
+		if len(args) == 1 {
+			a.alternarTaller()
+			return fmt.Sprintf("lab view: %v", a.vistaTal)
+		}
+		if a.tal == nil {
+			return "error: the lab is not open"
+		}
+		if len(args) < 3 {
+			return "error: diag taller modelo X | material M | girar si|no"
+		}
+		switch args[1] {
+		case "modelo":
+			a.tallerModelo(args[2])
+		case "material":
+			a.tallerMaterial(args[2])
+		case "girar":
+			a.tallerGirar(args[2] == "si")
+		default:
+			return "error: diag taller modelo X | material M | girar si|no"
+		}
 		return "ok"
 	case "scroll":
 		if len(args) > 1 {

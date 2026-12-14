@@ -1,0 +1,718 @@
+package main
+
+// El taller (⬡ SHADER LAB): el editor de shaders y materiales, una solapa de
+// Chimu como la de reuniones. Etapa 0 (taller/README.md): el motor en Java
+// (taller/motor) dibuja con jME fuera de pantalla y deja cada cuadro en
+// memoria compartida; acá se copia a una textura y se muestra.
+//
+// Memoria compartida (la escribe el motor; ver Motor.java):
+//   0 "CHTL" · 4 versión · 8 seq u64 (último en escribirse) · 16 slot · 20 ancho · 24 alto
+//   64 slot 0 · 64+tamSlot slot 1 (RGBA8 sRGB, de abajo hacia arriba)
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+const (
+	talAnchoMax = 3840
+	talAltoMax  = 2160
+	talTamSlot  = talAnchoMax * talAltoMax * 4
+	talCabecera = 64
+)
+
+var talModelos = []string{"cubo", "esfera", "plano", "cilindro", "toro"}
+
+var talNombreModelo = map[string]string{"cubo": "CUBE", "esfera": "SPHERE", "plano": "PLANE", "cilindro": "CYLINDER", "toro": "TORUS"}
+
+// talMuestras: las perillas con las que se abre un material conocido (etapa 0:
+// todavía no hay panel de perillas; en la etapa 1 salen del .j3md y del JSON del juego).
+var talMuestras = map[string]map[string]string{
+	"MatDefs/Gema.j3md": {"Color": "#e03828", "Brillo": "1.5", "Late": "0.35", "Ritmo": "2.4"},
+}
+
+const talLighting = "Common/MatDefs/Light/Lighting.j3md"
+
+type Taller struct {
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	shm      string
+	mem      []byte
+	eventos  chan map[string]any
+	estado   string // arrancando · listo · error · terminado
+	msg      string
+	recursos string
+	mats     []string // .j3md del proyecto, más Lighting de jME
+	material string
+	modelo   string
+	girar    bool
+	pausado  bool
+	// la imagen
+	tex        rl.Texture2D
+	texW, texH int
+	seq        uint64
+	// medidas
+	fpsMotor  int
+	leerMs    float64
+	vistas    int // cuadros nuevos mostrados en el último segundo
+	fpsVista  int
+	relojSeg  float32
+	renderer  string
+	desde     time.Time
+	primerCua time.Duration
+	// tamaño pedido al motor
+	pedW, pedH int
+	quiereW    int
+	quiereH    int
+	quiereDes  float32
+	arrastre   *rl.Vector2
+	registro   []string // quién hizo qué (etapa 0: la persona y el motor)
+	errores    []string // lo último de la salida de error del motor
+}
+
+// motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
+func motorTaller() string {
+	cands := []string{}
+	if ex, err := os.Executable(); err == nil {
+		if r, err := filepath.EvalSymlinks(ex); err == nil {
+			ex = r
+		}
+		cands = append(cands, filepath.Join(filepath.Dir(ex), "taller", "motor", "motor.sh"))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		cands = append(cands, filepath.Join(wd, "taller", "motor", "motor.sh"))
+	}
+	for _, c := range cands {
+		if fileExists(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// recursosJME: la carpeta de recursos jME del proyecto (etapa 0: la
+// src/main/resources con MatDefs que se tocó último; en la etapa 1 se lee del
+// pom.xml o del build.gradle).
+func recursosJME(proy string) string {
+	if r := os.Getenv("CHIMU_TALLER_RECURSOS"); r != "" { // para probar con un proyecto sin jME
+		return r
+	}
+	mejor, cuando := "", time.Time{}
+	raiz := strings.Count(filepath.Clean(proy), string(filepath.Separator))
+	filepath.WalkDir(proy, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		n := d.Name()
+		if p != proy && (strings.HasPrefix(n, ".") || n == "target" || n == "build" || n == "node_modules") {
+			return filepath.SkipDir
+		}
+		if strings.Count(p, string(filepath.Separator))-raiz > 6 {
+			return filepath.SkipDir
+		}
+		if n == "MatDefs" && strings.HasSuffix(filepath.Dir(p), filepath.Join("src", "main", "resources")) {
+			if st, err := os.Stat(p); err == nil && st.ModTime().After(cuando) {
+				mejor, cuando = filepath.Dir(p), st.ModTime()
+			}
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return mejor
+}
+
+func materialesDe(rec string) []string {
+	var ms []string
+	if rec != "" {
+		ls, _ := filepath.Glob(filepath.Join(rec, "MatDefs", "*.j3md"))
+		for _, l := range ls {
+			ms = append(ms, "MatDefs/"+filepath.Base(l))
+		}
+		sort.Strings(ms)
+	}
+	return append(ms, talLighting)
+}
+
+func nombreMaterial(m string) string {
+	if m == talLighting {
+		return "LIGHTING (jME)"
+	}
+	return mayus(strings.TrimSuffix(filepath.Base(m), ".j3md"))
+}
+
+// abrirTaller: muestra la solapa; si el motor no corre, lo lanza.
+func (a *App) abrirTaller() {
+	if a.casa {
+		return
+	}
+	a.vistaTal, a.vistaBan = true, false
+	if a.tal != nil && a.tal.estado != "terminado" && a.tal.estado != "error" {
+		a.tal.enviar(map[string]any{"cmd": "pausa", "si": false})
+		return
+	}
+	if a.tal != nil {
+		a.cerrarTaller()
+	}
+	t := &Taller{estado: "arrancando", modelo: "cubo", girar: true, eventos: make(chan map[string]any, 256), desde: time.Now()}
+	a.tal = t
+	t.recursos = recursosJME(a.proy)
+	t.mats = materialesDe(t.recursos)
+	t.material = talLighting
+	if t.recursos != "" && fileExists(filepath.Join(t.recursos, "MatDefs", "Gema.j3md")) {
+		t.material = "MatDefs/Gema.j3md"
+	}
+	sh := motorTaller()
+	if sh == "" {
+		t.estado, t.msg = "error", "engine not found: taller/motor/motor.sh should be next to the chimu binary"
+		return
+	}
+	t.shm = fmt.Sprintf("/dev/shm/chimu-taller-%d", os.Getpid())
+	t.pedW, t.pedH = 960, 600
+	args := []string{"--shm", t.shm, "--ancho", fmt.Sprint(t.pedW), "--alto", fmt.Sprint(t.pedH), "--modelo", t.modelo}
+	if t.recursos != "" {
+		args = append(args, "--recursos", t.recursos)
+	}
+	if t.material != talLighting {
+		args = append(args, "--material", t.material)
+		for k, v := range talMuestras[t.material] {
+			args = append(args, "--param", k+"="+v)
+		}
+	}
+	cmd := exec.Command(sh, args...)
+	cmd.Dir = a.proy
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	in, err1 := cmd.StdinPipe()
+	out, err2 := cmd.StdoutPipe()
+	errp, err3 := cmd.StderrPipe()
+	if err := firstErr(err1, err2, err3); err != nil {
+		t.estado, t.msg = "error", err.Error()
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		t.estado, t.msg = "error", "could not start the engine: "+err.Error()
+		return
+	}
+	t.cmd, t.in = cmd, in
+	t.anotar("you opened the lab · " + nombreMaterial(t.material) + " on " + talNombreModelo[t.modelo])
+	if t.recursos != "" {
+		t.anotar("project resources: " + t.recursos)
+	} else {
+		t.anotar("no jME resources found in this project: jME's own Lighting material")
+	}
+	go func() {
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			var ev map[string]any
+			if json.Unmarshal(sc.Bytes(), &ev) != nil {
+				continue
+			}
+			select {
+			case t.eventos <- ev:
+			default: // si la solapa no da abasto se pierde una estadística, no se traba el motor
+			}
+		}
+		cmd.Wait()
+		t.eventos <- map[string]any{"ev": "salio"}
+	}()
+	go func() {
+		sc := bufio.NewScanner(errp)
+		for sc.Scan() {
+			l := sc.Text()
+			select {
+			case t.eventos <- map[string]any{"ev": "stderr", "l": l}:
+			default:
+			}
+		}
+	}()
+}
+
+func firstErr(es ...error) error {
+	for _, e := range es {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (t *Taller) enviar(o map[string]any) {
+	if t == nil || t.in == nil {
+		return
+	}
+	b, _ := json.Marshal(o)
+	t.in.Write(append(b, '\n'))
+}
+
+func (t *Taller) anotar(s string) {
+	t.registro = append(t.registro, time.Now().Format("15:04:05")+"  "+s)
+	if len(t.registro) > 200 {
+		t.registro = t.registro[len(t.registro)-200:]
+	}
+}
+
+// cerrarTaller: apaga el motor y suelta la memoria y la textura.
+func (a *App) cerrarTaller() {
+	t := a.tal
+	if t == nil {
+		return
+	}
+	a.tal, a.vistaTal = nil, false
+	t.enviar(map[string]any{"cmd": "salir"})
+	if t.in != nil {
+		t.in.Close()
+	}
+	if t.mem != nil {
+		syscall.Munmap(t.mem)
+		t.mem = nil
+	}
+	if t.texW > 0 {
+		rl.UnloadTexture(t.tex)
+	}
+	if t.cmd != nil && t.cmd.Process != nil {
+		pid := t.cmd.Process.Pid
+		go func() {
+			time.Sleep(1500 * time.Millisecond)
+			syscall.Kill(-pid, syscall.SIGKILL) // si no se fue solo
+		}()
+	}
+	if t.shm != "" {
+		go func() { time.Sleep(2 * time.Second); os.Remove(t.shm) }()
+	}
+}
+
+func (a *App) alternarTaller() {
+	if a.vistaTal {
+		a.vistaTal = false
+		a.tal.enviar(map[string]any{"cmd": "pausa", "si": true}) // sin solapa, el motor no dibuja
+		return
+	}
+	a.abrirTaller()
+}
+
+// pasoTaller: cada cuadro, haya solapa o no: los eventos del motor y el cuadro nuevo.
+func (a *App) pasoTaller(dt float32) {
+	t := a.tal
+	if t == nil {
+		return
+	}
+	for {
+		var ev map[string]any
+		select {
+		case ev = <-t.eventos:
+		default:
+			ev = nil
+		}
+		if ev == nil {
+			break
+		}
+		a.eventoTaller(t, ev)
+	}
+	t.relojSeg += dt
+	if t.relojSeg >= 1 {
+		t.fpsVista, t.vistas, t.relojSeg = t.vistas, 0, t.relojSeg-1
+	}
+	if t.mem != nil && a.vistaTal {
+		t.leerCuadro()
+	}
+}
+
+func (a *App) eventoTaller(t *Taller, ev map[string]any) {
+	s := func(k string) string { v, _ := ev[k].(string); return v }
+	f := func(k string) float64 { v, _ := ev[k].(float64); return v }
+	switch s("ev") {
+	case "listo":
+		m, err := mapear(s("shm"))
+		if err != nil {
+			t.estado, t.msg = "error", "shared memory: "+err.Error()
+			return
+		}
+		t.mem, t.estado, t.renderer = m, "listo", s("renderer")
+		t.anotar(fmt.Sprintf("engine ready (%s, %s) in %.1f s", strings.ToUpper(t.renderer), "jME 3.10", time.Since(t.desde).Seconds()))
+		if !a.vistaTal {
+			t.enviar(map[string]any{"cmd": "pausa", "si": true})
+		}
+	case "stats":
+		t.fpsMotor, t.leerMs = int(f("fps")), f("leer_ms")
+	case "modelo":
+		t.modelo = s("nombre")
+	case "material":
+		t.material = s("def")
+		t.msg = ""
+		t.anotar("material compiled: " + nombreMaterial(t.material))
+	case "error":
+		t.msg = s("msg")
+		t.anotar("ERROR " + t.msg)
+		if b, _ := ev["fatal"].(bool); b {
+			t.estado = "error"
+		}
+	case "stderr":
+		l := s("l")
+		t.errores = append(t.errores, l)
+		if len(t.errores) > 40 {
+			t.errores = t.errores[1:]
+		}
+		if strings.HasPrefix(l, "motor: compilando") {
+			t.anotar("building the engine (first time only)…")
+		}
+	case "salio":
+		if t.estado != "error" {
+			t.estado = "terminado"
+		}
+		if t.msg == "" && len(t.errores) > 0 {
+			t.msg = t.errores[len(t.errores)-1]
+		}
+		t.anotar("engine stopped")
+	}
+}
+
+func mapear(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() < talCabecera+2*talTamSlot {
+		return nil, fmt.Errorf("%s is too small", p)
+	}
+	m, err := syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
+	if err != nil {
+		return nil, err
+	}
+	if string(m[:4]) != "CHTL" {
+		syscall.Munmap(m)
+		return nil, fmt.Errorf("%s is not a lab frame buffer", p)
+	}
+	return m, nil
+}
+
+// leerCuadro: si el motor dejó un cuadro nuevo, lo sube a la textura.
+func (t *Taller) leerCuadro() {
+	seqp := (*uint64)(unsafe.Pointer(&t.mem[8]))
+	s1 := atomic.LoadUint64(seqp)
+	if s1 == t.seq || s1 == 0 {
+		return
+	}
+	le := binary.LittleEndian
+	slot, w, h := int(le.Uint32(t.mem[16:])), int(le.Uint32(t.mem[20:])), int(le.Uint32(t.mem[24:]))
+	if atomic.LoadUint64(seqp) != s1 || w <= 0 || h <= 0 || w > talAnchoMax || h > talAltoMax || slot > 1 {
+		return // se está escribiendo la cabecera: el cuadro que viene
+	}
+	if w != t.texW || h != t.texH {
+		if t.texW > 0 {
+			rl.UnloadTexture(t.tex)
+		}
+		img := rl.GenImageColor(w, h, rl.Black)
+		t.tex = rl.LoadTextureFromImage(img)
+		rl.UnloadImage(img)
+		rl.SetTextureFilter(t.tex, rl.FilterBilinear)
+		t.texW, t.texH = w, h
+	}
+	off := talCabecera + slot*talTamSlot
+	rl.UpdateTexture(t.tex, t.mem[off:off+w*h*4])
+	if atomic.LoadUint64(seqp)-s1 > 1 {
+		return // el motor dio dos vueltas mientras se copiaba: se pudo pisar; se vuelve a leer el que viene
+	}
+	if t.seq == 0 {
+		t.primerCua = time.Since(t.desde)
+	}
+	t.seq = s1
+	t.vistas++
+}
+
+// ---------- la solapa ----------
+
+func (a *App) botonTaller(x, y float32) float32 {
+	s := "⬡ SHADER LAB"
+	col := rl.Color{0xb0, 0x6c, 0xff, 255}
+	w := a.fUI.Medir(s) + 24
+	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 30}
+	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), b)
+	fondo := rl.Color{col.R / 7, col.G / 7, col.B / 7, 230}
+	if enc || a.vistaTal {
+		fondo = rl.Color{col.R / 3, col.G / 3, col.B / 3, 240}
+	}
+	borde := col
+	if a.tal != nil && !a.vistaTal {
+		borde.A = uint8(150 + 105*math.Sin(float64(a.t*4))) // el motor sigue abierto
+	}
+	chaflan(b.X, b.Y, b.Width, b.Height, 6, fondo, borde)
+	a.fUI.Texto(s, b.X+12, b.Y+5, col)
+	if enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+		a.alternarTaller()
+	}
+	return w
+}
+
+// entradaTaller: el teclado en la solapa del taller.
+func (a *App) entradaTaller() {
+	alt := rl.IsKeyDown(rl.KeyLeftAlt)
+	if rl.IsKeyPressed(rl.KeyF11) {
+		rl.ToggleBorderlessWindowed()
+	}
+	defer func() {
+		for rl.GetCharPressed() != 0 {
+		}
+	}()
+	if alt && rl.IsKeyPressed(rl.KeyT) || rl.IsKeyPressed(rl.KeyEscape) {
+		a.alternarTaller()
+		return
+	}
+	if alt && rl.IsKeyPressed(rl.KeyI) {
+		a.vistaTal = false
+		a.tal.enviar(map[string]any{"cmd": "pausa", "si": true})
+		a.alternarBandeja()
+		return
+	}
+	t := a.tal
+	if t == nil || alt {
+		return
+	}
+	if rl.IsKeyPressed(rl.KeyR) {
+		a.tallerGirar(!t.girar)
+	}
+	for i, m := range talModelos {
+		if rl.IsKeyPressed(rl.KeyOne + int32(i)) {
+			a.tallerModelo(m)
+		}
+	}
+}
+
+func (a *App) tallerModelo(m string) {
+	t := a.tal
+	if t == nil || m == t.modelo {
+		return
+	}
+	t.enviar(map[string]any{"cmd": "modelo", "nombre": m})
+	t.anotar("you: model → " + talNombreModelo[m])
+}
+
+func (a *App) tallerMaterial(m string) {
+	t := a.tal
+	if t == nil || m == t.material {
+		return
+	}
+	o := map[string]any{"cmd": "material", "def": m}
+	if m == talLighting {
+		o["def"] = ""
+	}
+	if ps := talMuestras[m]; ps != nil {
+		o["params"] = ps
+	}
+	t.enviar(o)
+	t.anotar("you: material → " + nombreMaterial(m))
+}
+
+func (a *App) tallerGirar(si bool) {
+	if a.tal == nil {
+		return
+	}
+	a.tal.girar = si
+	a.tal.enviar(map[string]any{"cmd": "girar", "si": si})
+}
+
+// cuadroTaller: la solapa (a1): a la izquierda material y modelo, al centro la
+// vista, a la derecha los agentes invitados (etapa 2) y abajo el registro.
+func (a *App) cuadroTaller(W, H, top, pie float32) {
+	t := a.tal
+	m := float32(14)
+	izqW := float32(300)
+	derW := float32(300)
+	regH := float32(170)
+	cuerpoY := top + m
+	cuerpoH := H - pie - top - 2*m
+	vistaH := cuerpoH - regH - m
+	acento := rl.Color{0xb0, 0x6c, 0xff, 255}
+
+	// ---- izquierda: material, modelo y medidas
+	in := panel(a.fUI, m, cuerpoY, izqW, cuerpoH, "MATERIAL", acento, a.t)
+	y := in.Y + 4
+	a.fUIc.Texto("MATERIAL", in.X, y, tenue)
+	y += 26
+	if t != nil {
+		for _, mt := range t.mats {
+			if a.chipTaller(in.X, y, in.Width, nombreMaterial(mt), mt == t.material, acento) {
+				a.tallerMaterial(mt)
+			}
+			y += 32
+		}
+	}
+	y += 12
+	a.fUIc.Texto("MODEL", in.X, y, tenue)
+	y += 26
+	if t != nil {
+		for i, md := range talModelos {
+			if a.chipTaller(in.X, y, in.Width, fmt.Sprintf("%d  %s", i+1, talNombreModelo[md]), md == t.modelo, cianNeon) {
+				a.tallerModelo(md)
+			}
+			y += 32
+		}
+		y += 6
+		if a.chipTaller(in.X, y, in.Width, "R  AUTO-ROTATE", t.girar, cianNeon) {
+			a.tallerGirar(!t.girar)
+		}
+		y += 44
+		a.fUIc.Texto("ENGINE", in.X, y, tenue)
+		y += 24
+		lineas := []string{}
+		switch t.estado {
+		case "listo":
+			lineas = append(lineas,
+				fmt.Sprintf("engine   %d fps", t.fpsMotor),
+				fmt.Sprintf("readback %.2f ms", t.leerMs),
+				fmt.Sprintf("on screen %d fps", t.fpsVista),
+				fmt.Sprintf("size     %d×%d", t.texW, t.texH),
+				"gl       "+strings.ToUpper(t.renderer))
+			if t.primerCua > 0 {
+				lineas = append(lineas, fmt.Sprintf("1st frame %.1f s", t.primerCua.Seconds()))
+			}
+		case "arrancando":
+			lineas = append(lineas, "starting"+strings.Repeat(".", int(a.t*2)%4))
+		default:
+			lineas = append(lineas, strings.ToUpper(t.estado))
+		}
+		for _, l := range lineas {
+			a.fUIc.Texto(l, in.X, y, textoUI)
+			y += 22
+		}
+	}
+
+	// ---- centro: la vista
+	vx := m + izqW + m
+	vw := W - vx - m - derW - m
+	vin := panel(a.fUI, vx, cuerpoY, vw, vistaH, "VIEW // "+a.tituloVista(), acento, a.t)
+	a.vistaTaller(vin)
+
+	// ---- derecha: los agentes (etapa 2)
+	dx := vx + vw + m
+	din := panel(a.fUI, dx, cuerpoY, derW, vistaH, "AGENTS", cianNeon, a.t)
+	for i, l := range acomodar(a.fUIc, "Invited agents will work here with their own session, and everyone sees everything everyone does. Coming in stage 2.", din.Width) {
+		a.fUIc.Texto(l, din.X, din.Y+4+float32(i)*22, tenue)
+	}
+
+	// ---- abajo: el registro
+	rin := panel(a.fUI, vx, cuerpoY+vistaH+m, W-vx-m, regH, "LOG // WHO DID WHAT", acento, a.t)
+	if t != nil {
+		n := int(rin.Height / 22)
+		desde := len(t.registro) - n
+		if desde < 0 {
+			desde = 0
+		}
+		for i, l := range t.registro[desde:] {
+			c := textoUI
+			if strings.Contains(l, "ERROR") {
+				c = rojoNeon
+			}
+			a.fUIc.Texto(l, rin.X, rin.Y+float32(i)*22, c)
+		}
+	}
+}
+
+func (a *App) tituloVista() string {
+	t := a.tal
+	if t == nil {
+		return ""
+	}
+	return nombreMaterial(t.material) + " ON " + talNombreModelo[t.modelo]
+}
+
+func (a *App) chipTaller(x, y, w float32, s string, activo bool, col rl.Color) bool {
+	b := rl.Rectangle{X: x, Y: y, Width: w, Height: 26}
+	enc := rl.CheckCollisionPointRec(rl.GetMousePosition(), b)
+	fondo, borde, tc := rl.Color{col.R / 10, col.G / 10, col.B / 10, 255}, rl.Color{col.R, col.G, col.B, 60}, tenue
+	if activo {
+		fondo, borde, tc = rl.Color{col.R / 4, col.G / 4, col.B / 4, 255}, col, textoUI
+	} else if enc {
+		fondo, tc = rl.Color{col.R / 6, col.G / 6, col.B / 6, 255}, textoUI
+	}
+	chaflan(b.X, b.Y, b.Width, b.Height, 5, fondo, borde)
+	a.fUIc.Texto(s, b.X+10, b.Y+3, tc)
+	return enc && rl.IsMouseButtonPressed(rl.MouseButtonLeft)
+}
+
+// vistaTaller: la imagen del motor, ajustada al panel; arrastrar gira, la rueda acerca.
+func (a *App) vistaTaller(r rl.Rectangle) {
+	t := a.tal
+	rl.DrawRectangleRec(r, rl.Color{3, 3, 5, 255})
+	if t == nil {
+		return
+	}
+	// el tamaño que el motor tiene que dibujar: el del panel, en píxeles reales; se pide cuando deja de cambiar
+	esc := rl.GetWindowScaleDPI()
+	qw, qh := int(r.Width*esc.X), int(r.Height*esc.Y)
+	if qw != t.quiereW || qh != t.quiereH {
+		t.quiereW, t.quiereH, t.quiereDes = qw, qh, a.t
+	}
+	if t.estado == "listo" && (qw != t.pedW || qh != t.pedH) && a.t-t.quiereDes > 0.2 {
+		t.pedW, t.pedH = qw, qh
+		t.enviar(map[string]any{"cmd": "tam", "ancho": qw, "alto": qh})
+	}
+	if t.texW > 0 {
+		// el cuadro viene de abajo hacia arriba (OpenGL): se lo da vuelta al dibujarlo
+		src := rl.Rectangle{Width: float32(t.texW), Height: -float32(t.texH)}
+		s := float32(math.Min(float64(r.Width)/float64(t.texW), float64(r.Height)/float64(t.texH)))
+		dw, dh := float32(t.texW)*s, float32(t.texH)*s
+		dst := rl.Rectangle{X: r.X + (r.Width-dw)/2, Y: r.Y + (r.Height-dh)/2, Width: dw, Height: dh}
+		rl.DrawTexturePro(t.tex, src, dst, rl.Vector2{}, 0, rl.White)
+	}
+	if t.estado != "listo" || t.texW == 0 {
+		s := "STARTING THE ENGINE" + strings.Repeat(".", int(a.t*2)%4)
+		c := textoUI
+		if t.estado == "error" || t.estado == "terminado" {
+			s, c = "ENGINE "+mayus(t.estado), rojoNeon
+		}
+		a.fUI.Texto(s, r.X+r.Width/2-a.fUI.Medir(s)/2, r.Y+r.Height/2-20, c)
+		if t.msg != "" {
+			for i, l := range acomodar(a.fUIc, t.msg, r.Width-60) {
+				a.fUIc.Texto(l, r.X+30, r.Y+r.Height/2+14+float32(i)*22, tenue)
+			}
+		}
+	} else if t.msg != "" {
+		ls := acomodar(a.fUIc, t.msg, r.Width-40)
+		h := float32(len(ls))*22 + 16
+		rl.DrawRectangleRec(rl.Rectangle{X: r.X, Y: r.Y + r.Height - h, Width: r.Width, Height: h}, rl.Color{40, 0, 12, 230})
+		for i, l := range ls {
+			a.fUIc.Texto(l, r.X+20, r.Y+r.Height-h+8+float32(i)*22, rojoNeon)
+		}
+	}
+	// el mouse
+	p := rl.GetMousePosition()
+	if rl.CheckCollisionPointRec(p, r) {
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+			t.arrastre = &p
+		}
+		if w := rl.GetMouseWheelMove(); w != 0 {
+			t.enviar(map[string]any{"cmd": "zoom", "f": math.Pow(0.9, float64(w))})
+		}
+	}
+	if t.arrastre != nil {
+		if !rl.IsMouseButtonDown(rl.MouseButtonLeft) {
+			t.arrastre = nil
+		} else if d := rl.Vector2Subtract(p, *t.arrastre); d.X != 0 || d.Y != 0 {
+			if t.girar {
+				a.tallerGirar(false) // agarrarlo lo frena
+			}
+			t.enviar(map[string]any{"cmd": "orbita", "dx": -d.X * 0.008, "dy": d.Y * 0.008})
+			t.arrastre = &p
+		}
+	}
+}

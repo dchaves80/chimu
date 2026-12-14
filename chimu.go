@@ -259,6 +259,7 @@ func reciente(cwd, sid string) bool {
 func (a *App) cerrarEquipo() {
 	a.interrumpirReunion("se cerró el equipo")
 	a.cerrarBandeja("the team closed")
+	a.cerrarTaller()
 	if a.vig != nil {
 		a.vig.fin.Store(true)
 	}
