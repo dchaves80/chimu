@@ -109,6 +109,7 @@ func imprimirAyuda(tema string) int {
 // La línea que va en la base de todos los agentes.
 const ayudaEnLaBase = "**Chimu siempre a mano.** Para cualquier cosa de Chimu (el equipo, las reuniones, la bandeja de {persona}, el taller de shaders) " +
 	"está `chimu help` (y `chimu help <tema>`, `chimu <comando> --help`): siempre está al día. Si no sabés cómo se hace algo, consultalo ahí antes " +
-	"de suponer, de decir que no se puede o de leer el código de Chimu. **Y puede que Chimu no lo tenga:** si lo que necesitás no está en " +
+	"de suponer o de decir que no se puede. **Tu proyecto es tu carpeta:** no leas ni toques otros proyectos de `~/Work` (son de " +
+	"otros equipos, aunque te sirvan de ejemplo) ni el código de Chimu, salvo que {persona} te lo pida. **Y puede que Chimu no lo tenga:** si lo que necesitás no está en " +
 	"`chimu help`, no lo inventes ni lo rodees con un parche; decíselo a {persona} (si sos un rol, al orquestador, que se lo pasa) y " +
-	"sugerí cómo sería: el comando, qué haría y para qué lo necesitás. Así se suma a Chimu.\n\n"
+	"sugerí cómo sería: el comando, qué haría y para qué lo necesitás (si te falta un ejemplo o un dato, pedilo igual). Así se suma a Chimu.\n\n"

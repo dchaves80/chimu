@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -87,5 +88,18 @@ func TestBloomDe(t *testing.T) {
 	escribir(t, filepath.Join(d, "src/main/java/a/Juego.java"), `class Juego {}`)
 	if b := bloomDe(ModuloJME{Dir: d, Build: "Maven"}); b.Usa {
 		t.Errorf("sin bloom: %+v", b)
+	}
+}
+
+// El pom mínimo de la ayuda (chimu help lab) alcanza para que el taller vea un módulo.
+func TestPomMinimoDeLaAyuda(t *testing.T) {
+	d := t.TempDir()
+	i := strings.Index(ayudaTaller, "<project")
+	j := strings.Index(ayudaTaller, "</project>") + len("</project>")
+	os.MkdirAll(filepath.Join(d, "shaders/src/main/resources/MatDefs"), 0o755)
+	os.WriteFile(filepath.Join(d, "shaders/pom.xml"), []byte(ayudaTaller[i:j]), 0o644)
+	ms := modulosJME(d)
+	if len(ms) != 1 || ms[0].Version != "3.10.0-stable" {
+		t.Fatalf("modules: %+v", ms)
 	}
 }

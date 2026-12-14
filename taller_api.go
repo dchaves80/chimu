@@ -32,6 +32,14 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
   chimu taller close              stop the lab's engine
 
   chimu taller modules            the project's jME modules · module NAME: open another one
+                                  No module yet? Any folder with this pom.xml is one (its materials go in
+                                  src/main/resources/MatDefs, its shaders in src/main/resources/Shaders):
+                                    <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+                                      <groupId>demo</groupId><artifactId>shaders</artifactId><version>0.1</version>
+                                      <dependencies><dependency><groupId>org.jmonkeyengine</groupId>
+                                        <artifactId>jme3-core</artifactId><version>3.10.0-stable</version></dependency></dependencies>
+                                    </project>
+                                  The lab never compiles your project: it only reads the pom (jME version) and the assets.
   chimu taller materials          the module's materials · material M.j3md: put it on
   chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
   chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
