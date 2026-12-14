@@ -1,0 +1,17 @@
+// Las vistas de control del taller (req003): pintan un dato de la malla o una textura, sin tocar el material.
+MaterialDef Vista del taller {
+    MaterialParameters {
+        Int Modo
+        Texture2D Tex -LINEAR
+        Float Srgb
+        Float Gamma
+    }
+    Technique {
+        VertexShader GLSL300 GLSL150 GLSL100 : Taller/Vista.vert
+        FragmentShader GLSL300 GLSL150 GLSL100 : Taller/Vista.frag
+        WorldParameters {
+            WorldViewProjectionMatrix
+            WorldMatrix
+        }
+    }
+}

@@ -25,7 +25,9 @@ import (
 
 const ayudaTaller = `chimu taller — the shader lab, by command (the same lab the person sees)
 
-  chimu taller [state] [--json]   what is open: project, material, model, light, knobs, errors
+  chimu taller [state] [--json]   what is open: project, material, model, lights, camera, defines, knobs, errors
+                                  The lab remembers where it was (material, knobs, model, light, camera) in the
+                                  project's taller/sesion.json, and goes back there when it opens.
   chimu taller open               start the lab in the background (the person's screen does not change)
   chimu taller show               show the lab to the person (switches their screen to it); your console joins it
   chimu taller invite ROLE        put a role's console in the lab (it is told so) · leave [ROLE]: take it out
@@ -40,18 +42,44 @@ const ayudaTaller = `chimu taller — the shader lab, by command (the same lab t
                                         <artifactId>jme3-core</artifactId><version>3.10.0-stable</version></dependency></dependencies>
                                     </project>
                                   The lab never compiles your project: it only reads the pom (jME version) and the assets.
-  chimu taller materials          the module's materials · material M.j3md: put it on
+  chimu taller materials          the module's materials (.j3md and saved .j3m) · material M.j3md|M.j3m: put it on
+  chimu taller material save Materials/Pared.j3m    save what is on as a .j3m (knobs and how each texture is
+                                  read), relative to the module's resources; the state marks knobs changed since (*)
+  chimu taller rescan             read the project again (new modules, materials, models, images); modules,
+                                  materials and models also rescan before answering
   chimu taller models [FILTER]    the project's models · model cube|sphere|plane|cylinder|torus|PATH.glb
+  chimu taller model --info       per piece: triangles, the file's material, box in meters, each attribute and its
+                                  range (position, normal, tangent and its w sign, UV0, UV1, vertex color), empty nodes
+  chimu taller view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|off
+                                  a check view over the material (it does not touch it)
+  chimu taller view tex KNOB      that texture flat, as the shader gets it, with its edge reading around it
+  chimu taller code [vert|frag]   the shader as compiled: #imports inside, the defines on, the GLSL version
   chimu taller knob K [VALUE] [--try]   set a knob (no VALUE: its default). Colors as #rrggbb (sRGB).
+                                  A comment in the .j3md gives a number its range and step for the slider:
+                                    // humedad que sube desde el piso [0..1]      // alto en metros [0..2.5 step 0.05]
+                                  A texture knob says if it reads sRGB or linear (-LINEAR in the .j3md); a texture
+                                  named like data (normal, rugosidad, ao, mascara, altura…) on an sRGB knob warns.
                                   A knob bound to the game's JSON is saved there, unless --try
   chimu taller knob TEX [PATH] [--wrap repeat|clamp|mirror|U/V] [--filter nearest|linear|trilinear] [--aniso 1-16]
                                   how a texture is read (default: jME's, clamp · trilinear). Without PATH it changes
                                   only that; a new PATH keeps it. Same words as a .j3m (WrapRepeat MinTrilinear PATH)
-  chimu taller light studio|dark|lamp|torch|sun     bloom on|off     rotate on|off
-  chimu taller camera YAW PITCH [DIST]              degrees and meters, around the model
+  chimu taller light studio|dark|lamp|torch|sun [--yaw D --pitch D] [--color #rrggbb] [--intensity F]
+                                  [--at X Y Z] [--follow model|camera] [--env on|off]
+                                  where the main light comes from (pitch 5: grazing), its color and strength; --at puts
+                                  a point light (torch) somewhere; --follow camera turns it with the view; --env is the
+                                  ambient light. Without a name it adjusts the light that is on. In the view,
+                                  Ctrl+drag moves the light. The state lists every light and how many reach the material.
+  chimu taller bloom on|off       rotate on|off
+  chimu taller camera YAW PITCH [DIST] [--at X Y Z] [--ortho|--persp]   degrees and meters; --at is the point it
+                                  looks at, in the model file's meters. A camera you set stops the rotation.
+  chimu taller camera front|back|left|right|top [DIST]    quick views · camera save NAME · camera NAME
+                                  In the view: drag turns, the wheel zooms, the middle button moves the point.
   chimu taller bind [on|off]      bind the material's knobs to the game's JSON (the proposed one)
   chimu taller variant V          with a bound JSON that has variants (gems: ruby, gold…)
-  chimu taller photo FILE.png     what the lab shows right now (the same frame the person sees)
+  chimu taller photo FILE.png [--size WxH] [--time SECONDS]
+                                  what the lab shows right now (the same frame the person sees); --size draws it at
+                                  that size (then the view goes back), --time freezes the shaders' g_Time for it, so
+                                  two photos are comparable
 
 Node graphs (a material made of nodes, like Unity's Shader Graph; the game gets a plain .j3md):
   chimu taller nodes              the palette: every node type, its inputs and outputs, what it does
@@ -87,6 +115,8 @@ var talSubordenes = map[string]string{
 	"camara": "camara", "camera": "camara", "ligar": "ligar", "bind": "ligar", "variante": "variante", "variant": "variante",
 	"grafo": "grafo", "graph": "grafo", "grafos": "grafos", "graphs": "grafos", "nodos": "nodos", "nodes": "nodos",
 	"nodo": "nodo", "node": "nodo", "cable": "cable", "wire": "cable", "soltar": "soltar", "unwire": "soltar",
+	"codigo": "codigo", "code": "codigo", "vista": "vista", "view": "vista", "releer": "releer", "rescan": "releer",
+	"env": "entorno", "entorno": "entorno",
 	"foto": "foto", "photo": "foto", "invitar": "invitar", "invite": "invitar", "sacar": "sacar", "leave": "sacar", "uninvite": "sacar",
 }
 
@@ -112,6 +142,8 @@ type pendienteTaller struct {
 	envios int // t.envios cuando se pidió la marca: si después se mandó algo más, se pide otra
 	foto   string
 	cuando time.Time
+	fotoW  int  // la foto pidió otro tamaño: después vuelve el de la vista
+	fotoT  bool // la foto fijó el tiempo: después corre de nuevo
 }
 
 // yo: quién hace lo que se anota (la persona, o el agente que dio la orden).
@@ -178,8 +210,20 @@ func (a *App) ordenTaller(o orden) string {
 	case "modulos", "materiales", "modelos", "grafos", "nodos":
 		if !vivo {
 			a.arrancarTaller(false, actor)
+		} else if que != "grafos" && que != "nodos" {
+			a.tal.releerProyecto() // req003: lo que se agregó mientras el taller estaba abierto
 		}
 		return a.listaTaller(que, strings.Join(args[1:], " "))
+	case "releer":
+		if !vivo {
+			a.arrancarTaller(false, actor)
+			return "The lab started and read the project."
+		}
+		antes := len(a.tal.mats)
+		a.tal.releerProyecto()
+		a.tal.anotar(actor + ": rescanned the project")
+		return fmt.Sprintf("Rescanned: %d modules · %d materials in %s (before: %d) · models and images are read again when listed.",
+			len(a.tal.mods), len(a.tal.mats), a.tal.mod.Nombre, antes)
 	}
 	// lo que cambia algo: con el motor andando (si no, se lo arranca sin mostrarlo)
 	if !vivo {
@@ -196,6 +240,8 @@ func (a *App) ordenTaller(o orden) string {
 	t.actor = actor
 	defer func() { t.actor = "" }()
 	foto := ""
+	var fotoW, fotoH int
+	var fotoT *float64
 	switch que {
 	case "grafo", "nodo", "cable", "soltar":
 		r, esperar := a.ordenGrafo(que, args, o)
@@ -249,13 +295,29 @@ func (a *App) ordenTaller(o orden) string {
 		if arg == "" {
 			return "error: which material? (chimu taller materials)"
 		}
+		if strings.EqualFold(arg, "save") || strings.EqualFold(arg, "guardar") {
+			if len(args) < 3 {
+				return "error: material save PATH.j3m (relative to the module's resources, like Materials/Pared.j3m)"
+			}
+			if _, err := a.guardarJ3m(args[2]); err != nil {
+				return "error: " + err.Error()
+			}
+			break
+		}
 		mt := ""
+		t.releerProyecto() // un .j3m o un .j3md recién escrito
 		for _, x := range t.mats {
-			if x == arg || strings.EqualFold(nombreMaterial(x), arg) || strings.EqualFold(strings.TrimSuffix(filepath.Base(x), ".j3md"), arg) {
+			if x == arg || strings.EqualFold(nombreMaterial(x), arg) || strings.EqualFold(strings.TrimSuffix(filepath.Base(x), ".j3md"), arg) ||
+				strings.EqualFold(strings.TrimSuffix(filepath.Base(x), ".j3m"), arg) && strings.HasSuffix(x, ".j3m") && !strings.HasSuffix(arg, ".j3md") {
 				mt = x
 			}
 		}
-		if mt == "" && strings.HasSuffix(arg, ".j3md") {
+		for _, x := range t.mats { // el nombre exacto gana (Pared.j3m y Pared.j3md)
+			if strings.EqualFold(filepath.Base(x), arg) || x == arg {
+				mt = x
+			}
+		}
+		if mt == "" && (strings.HasSuffix(arg, ".j3md") || strings.HasSuffix(arg, ".j3m")) {
 			mt = arg // uno de jME (Common/MatDefs/…) u otro que el motor sepa encontrar
 		}
 		if mt == "" {
@@ -266,6 +328,11 @@ func (a *App) ordenTaller(o orden) string {
 		}
 		a.tallerMaterial(mt)
 	case "modelo":
+		if arg == "--info" || arg == "info" {
+			t.extra = nil
+			t.enviar(map[string]any{"cmd": "info"})
+			break
+		}
 		if arg == "" {
 			return "error: which model? cube, sphere, plane, cylinder, torus or a path (chimu taller models)"
 		}
@@ -329,15 +396,47 @@ func (a *App) ordenTaller(o orden) string {
 			v += "ff"
 		}
 		a.tallerParam(p.K, v, true)
-	case "luz":
-		l, ok := talLucesCLI[strings.ToLower(arg)]
-		if !ok {
-			return "error: light is studio, dark, lamp, torch or sun"
+		if p.fijo { // fuera del rango que declara el .j3md: se pone igual, con aviso
+			for _, x := range strings.Fields(v) {
+				if f, err := strconv.ParseFloat(x, 64); err == nil && (f < p.lo || f > p.hi) {
+					t.anotar(fmt.Sprintf("WARNING %s %s is outside its declared range [%g..%g]", p.K, x, p.lo, p.hi))
+					break
+				}
+			}
 		}
-		if l == t.luz {
-			t.anotar(actor + ": light → " + talNombreLuz[l] + " (it was already)")
+	case "luz", "entorno":
+		opc := args[1:]
+		if que == "entorno" {
+			opc = []string{"--env", arg}
+		} else if arg != "" && !strings.HasPrefix(arg, "--") {
+			l, ok := talLucesCLI[strings.ToLower(arg)]
+			if !ok {
+				return "error: light is studio, dark, lamp, torch or sun (then options: chimu taller --help)"
+			}
+			if l == t.luz {
+				t.anotar(actor + ": light → " + talNombreLuz[l] + " (it was already)")
+			}
+			a.tallerLuz(l)
+			opc = args[2:]
 		}
-		a.tallerLuz(l)
+		if len(opc) == 0 && arg == "" {
+			return "error: light studio|dark|lamp|torch|sun [--yaw D --pitch D --color #rrggbb --intensity F --at X Y Z --follow model|camera --env on|off]"
+		}
+		if len(opc) > 0 {
+			aj, err := ajusteDeLuz(opc)
+			if err != nil {
+				return "error: " + err.Error()
+			}
+			if t.luzAj == nil {
+				t.luzAj = map[string]any{}
+			}
+			o := map[string]any{"cmd": "luz_ajuste"}
+			for k, v := range aj {
+				o[k], t.luzAj[k] = v, v
+			}
+			t.enviar(o)
+			t.anotar(actor + ": light → " + strings.Join(opc, " "))
+		}
 	case "bloom":
 		si, ok := siNo(arg)
 		if !ok {
@@ -352,22 +451,33 @@ func (a *App) ordenTaller(o orden) string {
 		a.tallerGirar(si)
 		t.anotar(fmt.Sprintf("%s: rotate %s", actor, map[bool]string{true: "on", false: "off"}[si]))
 	case "camara":
-		c := map[string]any{"cmd": "camara"}
-		for i, k := range []string{"yaw", "pitch", "dist"} {
-			if len(args) > i+1 {
-				f, err := strconv.ParseFloat(args[i+1], 64)
-				if err != nil {
-					return "error: camera YAW PITCH [DIST]: degrees and meters"
-				}
-				c[k] = f
+		if _, err := a.ordenCamara(args[1:]); err != nil {
+			return "error: " + err.Error()
+		}
+	case "codigo":
+		cual := strings.ToLower(arg)
+		if cual == "" {
+			cual = "frag"
+		}
+		if cual != "frag" && cual != "vert" && cual != "fragment" && cual != "vertex" {
+			return "error: code [vert|frag]"
+		}
+		t.extra = nil
+		t.enviar(map[string]any{"cmd": "codigo", "cual": cual})
+	case "vista":
+		m := strings.ToLower(arg)
+		if m == "" {
+			return "error: view normal|tangent|bitangent|uv0|uv1|color|color.r|color.g|color.b|wire|tex KNOB|off"
+		}
+		o := map[string]any{"cmd": "vista", "modo": m}
+		if m == "tex" {
+			if len(args) < 3 || t.perilla(args[2]) == nil || t.perilla(args[2]).Tipo != "Texture2D" {
+				return "error: view tex KNOB (a texture knob of the material: chimu taller state)"
 			}
+			o["k"] = t.perilla(args[2]).K
 		}
-		if len(c) == 1 {
-			return "error: camera YAW PITCH [DIST]: degrees and meters"
-		}
-		a.tallerGirar(false) // una cámara puesta a mano no gira sola
-		t.enviar(c)
-		t.anotar(fmt.Sprintf("%s: camera → %s", actor, strings.Join(args[1:], " ")))
+		t.enviar(o)
+		t.anotar(actor + ": view → " + strings.Join(args[1:], " "))
 	case "ligar":
 		si := true
 		if arg != "" {
@@ -404,14 +514,47 @@ func (a *App) ordenTaller(o orden) string {
 		a.elegirVariante(arg, false)
 	case "foto":
 		if arg == "" || !strings.HasSuffix(strings.ToLower(arg), ".png") {
-			return "error: photo FILE.png"
+			return "error: photo FILE.png [--size WxH] [--time SECONDS]"
 		}
 		foto = arg
 		if !filepath.IsAbs(foto) {
 			foto = filepath.Join(o.Cwd, foto)
 		}
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--size":
+				if i+1 >= len(args) {
+					return "error: --size WxH, like 1280x720"
+				}
+				w, h, err := tamFoto(args[i+1])
+				if err != nil {
+					return "error: " + err.Error()
+				}
+				fotoW, fotoH, i = w, h, i+1
+			case "--time":
+				if i+1 >= len(args) {
+					return "error: --time SECONDS (the shaders' g_Time, frozen for the photo)"
+				}
+				f, err := strconv.ParseFloat(args[i+1], 64)
+				if err != nil {
+					return "error: --time SECONDS"
+				}
+				fotoT, i = &f, i+1
+			default:
+				return "error: photo FILE.png [--size WxH] [--time SECONDS]"
+			}
+		}
+		if fotoW > 0 {
+			t.enviar(map[string]any{"cmd": "tam", "ancho": fotoW, "alto": fotoH})
+		}
+		if fotoT != nil {
+			t.enviar(map[string]any{"cmd": "tiempo", "t": *fotoT})
+		}
 	}
 	a.esperarMotor(o.fin, desde, foto)
+	if p := t.pend[t.nMarca]; p != nil && (fotoW > 0 || fotoT != nil) {
+		p.fotoW, p.fotoT = fotoW, fotoT != nil
+	}
 	return esperarMarca
 }
 
@@ -449,11 +592,27 @@ func (a *App) marcaTaller(t *Taller, id int64) {
 		return
 	}
 	lineas := t.lineasDesde(p.desde)
+	if len(t.extra) > 0 { // lo que el motor contestó (info del modelo, el shader compilado)
+		lineas = append(lineas, t.extra...)
+		t.extra = nil
+	}
 	if p.foto != "" {
 		if w, h, err := t.guardarFoto(p.foto); err != nil {
 			lineas = append(lineas, "ERROR photo: "+err.Error())
 		} else {
 			lineas = append(lineas, fmt.Sprintf("photo: %s (%d×%d)", p.foto, w, h))
+		}
+		if p.fotoW > 0 { // vuelve al tamaño de la vista
+			w, h := t.pedW, t.pedH
+			if w <= 0 {
+				w, h = t.texW, t.texH
+			}
+			if w > 0 {
+				t.enviar(map[string]any{"cmd": "tam", "ancho": w, "alto": h})
+			}
+		}
+		if p.fotoT {
+			t.enviar(map[string]any{"cmd": "tiempo", "t": nil})
 		}
 	}
 	p.fin <- respuestaTaller(lineas, t)
@@ -576,11 +735,38 @@ func (a *App) estadoTaller() string {
 	fmt.Fprintf(&b, "light: %s · bloom %s", talNombreLuz[t.luz], bl)
 	if c := t.cam; c != nil {
 		fmt.Fprintf(&b, " · camera yaw %v° pitch %v° dist %v m", c["yaw"], c["pitch"], c["dist"])
+		if at, ok := c["at"].([]any); ok && len(at) == 3 && (fmt.Sprint(at[0]) != "0" || fmt.Sprint(at[1]) != "0" || fmt.Sprint(at[2]) != "0") {
+			fmt.Fprintf(&b, " at %s", vec3Texto(at))
+		}
+		if o, _ := c["orto"].(bool); o {
+			b.WriteString(" · no perspective")
+		}
 	}
 	if t.girar {
 		b.WriteString(" · rotating")
+	} else {
+		b.WriteString(" · still")
 	}
 	b.WriteString("\n")
+	b.WriteString(t.textoLuces())
+	if len(t.camaras) > 0 {
+		ns := []string{}
+		for k := range t.camaras {
+			ns = append(ns, k)
+		}
+		sort.Strings(ns)
+		fmt.Fprintf(&b, "saved cameras: %s\n", strings.Join(ns, ", "))
+	}
+	if t.glsl != "" || len(t.defines) > 0 {
+		d := strings.Join(t.defines, " ")
+		if d == "" {
+			d = "none"
+		}
+		fmt.Fprintf(&b, "shader: %s · defines on: %s  (chimu taller code)\n", t.glsl, d)
+	}
+	if t.vista != "" {
+		fmt.Fprintf(&b, "VIEW: %s (a check view over the material; «chimu taller view off» goes back)\n", t.vista)
+	}
 	if l := t.lg.liga; l != nil {
 		fmt.Fprintf(&b, "json: %s", l.Archivo)
 		if l.Grupo != "" {
@@ -592,6 +778,19 @@ func (a *App) estadoTaller() string {
 	}
 	if len(t.invitados) > 0 {
 		fmt.Fprintf(&b, "agents in the lab: %s\n", invitadosTexto(a))
+	}
+	if t.j3m != "" {
+		n := 0
+		for _, p := range t.per.lista {
+			if t.sinGuardar(p) {
+				n++
+			}
+		}
+		if n > 0 {
+			fmt.Fprintf(&b, "j3m: %s · %s changed since it was opened or saved (* below): «chimu taller material save %s» keeps them\n", t.j3m, cuantos(n, "knob", "knobs"), t.j3m)
+		} else {
+			fmt.Fprintf(&b, "j3m: %s · everything as saved\n", t.j3m)
+		}
 	}
 	b.WriteString("knobs:\n")
 	for _, p := range t.per.lista {
@@ -606,10 +805,27 @@ func (a *App) estadoTaller() string {
 		if p.Def != "" && p.Def != p.V {
 			extra += "  (default " + p.Def + ")"
 		}
-		if p.Tipo == "Texture2D" && p.V != "" {
-			v = textoTextura(p.V)
+		if p.Tipo == "Texture2D" {
+			if p.V != "" {
+				v = textoTextura(p.V)
+			}
+			v += map[bool]string{true: " · linear", false: " · sRGB"}[p.Lineal]
+			if w := avisoEspacioDeColor(p, leerLectura(p.V).Ruta); w != "" {
+				extra += "  ⚠ data texture read as sRGB"
+			}
 		}
-		fmt.Fprintf(&b, "  %-18s %-10s %s%s\n", p.K, strings.ToLower(p.Texto), v, extra)
+		if p.fijo {
+			r := fmt.Sprintf("[%g..%g", p.lo, p.hi)
+			if p.paso > 0 {
+				r += fmt.Sprintf(" step %g", p.paso)
+			}
+			extra += "  " + r + "]"
+		}
+		marca := " "
+		if t.sinGuardar(p) {
+			marca = "*"
+		}
+		fmt.Fprintf(&b, " %s%-18s %-10s %s%s\n", marca, p.K, strings.ToLower(p.Texto), v, extra)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -619,6 +835,15 @@ func (a *App) estadoTallerJSON() string {
 	ps := []map[string]any{}
 	for _, p := range t.per.lista {
 		m := map[string]any{"k": p.K, "tipo": p.Texto, "v": p.V, "def": p.Def}
+		if p.Tipo == "Texture2D" {
+			m["lineal"] = p.Lineal
+		}
+		if t.guardado != nil {
+			m["sin_guardar"] = t.sinGuardar(p)
+		}
+		if p.fijo {
+			m["rango"] = []float64{p.lo, p.hi, p.paso}
+		}
 		if l := t.lg.liga; l != nil && l.Params[p.K] != "" {
 			m["json"] = l.Params[p.K]
 		}
@@ -626,7 +851,9 @@ func (a *App) estadoTallerJSON() string {
 	}
 	o := map[string]any{"abierto": true, "estado": t.estado, "jme": t.jme, "visible": a.vistaTal, "modulo": t.mod.Nombre,
 		"material": t.material, "pedido": t.pedido, "error": t.msg, "codigo": t.codigo, "modelo": t.modelo,
-		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps}
+		"luz": t.luz, "bloom": t.bloomSi, "bloom_fuerza": t.bloomF, "girar": t.girar, "camara": t.cam, "perillas": ps,
+		"luces": t.lucesTxt, "luz_sigue": t.luzSigue, "luz_ajuste": t.luzAj, "modo_luz": t.modoLuz, "luces_llegan": t.llegan,
+		"defines": t.defines, "glsl": t.glsl, "vista": t.vista, "camaras": t.camaras}
 	if l := t.lg.liga; l != nil {
 		o["json"] = map[string]any{"archivo": l.Archivo, "grupo": l.Grupo, "variante": t.lg.variante, "variantes": t.lg.variantes}
 	}

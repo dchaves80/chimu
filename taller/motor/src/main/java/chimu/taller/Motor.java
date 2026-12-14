@@ -107,6 +107,22 @@ public final class Motor extends SimpleApplication {
     private float radio = 0.95f;
     private Material mat;
     private float yaw = 0.6f, pitch = 0.35f, dist = 3.2f;
+    /** Adonde mira la cámara (req003): el centro del modelo, o un punto en metros. Y si es sin perspectiva. */
+    private final Vector3f mira = new Vector3f();
+    /** Cuánto se corrió el modelo para centrarlo: --at, las luces y model --info hablan en las coordenadas del archivo. */
+    private final Vector3f centro = new Vector3f();
+    private boolean orto;
+    // la luz ajustada a mano (req003): null = la de la luz elegida
+    private Float luzYaw, luzPitch, luzFuerza;
+    private ColorRGBA luzColor;
+    private Vector3f luzEn;
+    private boolean luzCamara, entorno = true;
+    /** El tiempo de los shaders (g_Time), fijo para una foto repetible; null = corre. */
+    private Reloj relojShader;
+    /** Una vista de control encima del material (normal, uv0, color…); null = el material. */
+    private Material vistaMat;
+    private String vistaModo = "";
+    private com.jme3.scene.Spatial geoAntesDeTex; // la vista de una textura cambia el modelo por un plano
     private boolean girar = true, pausa;
     /** Marcas pedidas (etapa 2): se contestan cuando sale el primer cuadro con todo lo anterior ya hecho, también en pausa. */
     private final List<Long> marcas = new ArrayList<>();
@@ -216,6 +232,8 @@ public final class Motor extends SimpleApplication {
         for (Path r : carpetas()) assetManager.registerLocator(r.toString(), FileLocator.class);
         assetManager.registerLocator("/", ClasspathLocator.class);
 
+        relojShader = new Reloj();
+        renderManager.setTimer(relojShader);
         ponerLuz(luz);
 
         escucharVolcados(); // antes del primer material: si no compila, hace falta su volcado
@@ -298,10 +316,16 @@ public final class Motor extends SimpleApplication {
                 fondo = new ColorRGBA(0.52f, 0.68f, 0.88f, 1); // el cielo del POC 8
             }
         }
+        luzYaw = luzPitch = luzFuerza = null;
+        luzColor = null;
+        luzEn = null;
+        luzCamara = false;
+        entorno = true;
         for (var l : luces) rootNode.addLight(l);
         viewPort.setBackgroundColor(fondo);
         luz = nombre;
         evento("luz", "nombre", nombre);
+        avisarLuces();
     }
 
     /** Si el material usa las luces de jME (si no, la luz de prueba no le cambia nada: la trae en sus perillas). */
@@ -314,7 +338,8 @@ public final class Motor extends SimpleApplication {
 
     private void avisarCamara() {
         evento("camara", "yaw", Math.round(yaw * FastMath.RAD_TO_DEG * 10) / 10.0, "pitch", Math.round(pitch * FastMath.RAD_TO_DEG * 10) / 10.0,
-                "dist", Math.round(dist * 1000) / 1000.0, "radio", Math.round(radio * 1000) / 1000.0, "girar", girar);
+                "dist", Math.round(dist * 1000) / 1000.0, "radio", Math.round(radio * 1000) / 1000.0, "girar", girar,
+                "at", new double[]{r3(mira.x + centro.x), r3(mira.y + centro.y), r3(mira.z + centro.z)}, "orto", orto);
     }
 
     private void ponerBloom(Boolean si, Float fuerza) {
@@ -363,16 +388,29 @@ public final class Motor extends SimpleApplication {
             return;
         }
         usada(asset);
+        s.depthFirstTraversal(x -> { // qué material traía cada pieza en el archivo (model --info)
+            if (x instanceof Geometry g && g.getMaterial() != null) {
+                Material m = g.getMaterial();
+                String nm = m.getName() != null ? m.getName() : m.getMaterialDef().getAssetName();
+                g.setUserData("material_del_archivo", nm == null ? "?" : nm);
+            }
+        });
         // centrado en el origen, sin cambiarle el tamaño (hay shaders que miden en metros)
         Node n = new Node(asset);
         n.attachChild(s);
         n.updateGeometricState();
-        if (n.getWorldBound() instanceof com.jme3.bounding.BoundingBox b) s.move(b.getCenter().negate());
+        Vector3f c = n.getWorldBound() instanceof com.jme3.bounding.BoundingBox b ? b.getCenter().clone() : new Vector3f();
+        s.move(c.negate());
         cambiarModelo(n, asset);
+        centro.set(c);
+        avisarCamara();
     }
 
     private void cambiarModelo(com.jme3.scene.Spatial nuevo, String nombre) {
         if (geo != null) geo.removeFromParent();
+        if (geoAntesDeTex != null) { geoAntesDeTex = null; vistaModo = ""; vistaMat = null; evento("vista", "modo", "off"); }
+        mira.set(0, 0, 0); // otro modelo: se mira su centro
+        centro.set(0, 0, 0);
         geo = nuevo;
         geo.updateGeometricState();
         float r = 0.95f;
@@ -383,8 +421,8 @@ public final class Motor extends SimpleApplication {
             radio = r;
         }
         // el plano cercano, en proporción (cambiar solo el cercano agranda el campo visual: se rearma todo)
-        cam.setFrustumPerspective(40f, (float) cam.getWidth() / cam.getHeight(), Math.max(0.001f, radio * 0.05f), Math.max(200f, radio * 100f));
-        if (mat != null) geo.setMaterial(mat);
+        if (!orto) cam.setFrustumPerspective(40f, (float) cam.getWidth() / cam.getHeight(), Math.max(0.001f, radio * 0.02f), Math.max(200f, radio * 100f));
+        if (mat != null) geo.setMaterial(vistaMat != null ? vistaMat : mat);
         rootNode.attachChild(geo);
         modelo = nombre;
         evento("modelo", "nombre", nombre, "radio", Math.round(radio * 1000) / 1000.0, "geometrias", contarGeometrias(geo));
@@ -433,21 +471,29 @@ public final class Motor extends SimpleApplication {
         deseado = def == null ? "" : def;
         deseadoParams = new LinkedHashMap<>(ps);
         Material nuevo;
+        boolean j3m = deseado.endsWith(".j3m");
         try {
-            nuevo = deseado.isEmpty() ? materialLighting() : new Material(assetManager, deseado);
+            if (j3m) { // un material guardado (req003): sus perillas y cómo se lee cada textura, tal cual
+                assetManager.deleteFromCache(new com.jme3.asset.MaterialKey(deseado));
+                nuevo = assetManager.loadMaterial(deseado);
+                usada(deseado);
+            } else nuevo = deseado.isEmpty() ? materialLighting() : new Material(assetManager, deseado);
             for (var e : ps.entrySet()) ponerParam(nuevo, e.getKey(), e.getValue());
         } catch (Exception ex) {
             fallo(ex, deseado);
             return;
         }
-        if (probar(nuevo)) avisarLectura(null);
+        if (probar(nuevo, j3m ? deseado : null)) avisarLectura(null);
     }
 
     /**
      * Pone el material en el modelo si compila. Si no, avisa el error (con el archivo y la línea) y sigue el último
      * que andaba; si no había ninguno, el de luces de jME.
      */
-    private boolean probar(Material nuevo) {
+    private boolean probar(Material nuevo) { return probar(nuevo, null); }
+
+    /** Con j3m: el material es ese .j3m (se cuenta con su nombre, no con el de su .j3md). */
+    private boolean probar(Material nuevo, String j3m) {
         Material viejo = mat;
         geo.setMaterial(nuevo);
         volcado = null;
@@ -460,16 +506,21 @@ public final class Motor extends SimpleApplication {
             return false;
         }
         mat = nuevo;
-        material = nuevo.getMaterialDef().getAssetName();
-        evento("material", "def", material, "luces", usaLuces(nuevo));
+        material = j3m != null ? j3m : nuevo.getMaterialDef().getAssetName();
+        evento("material", "def", material, "luces", usaLuces(nuevo), "modo_luz", modoLuz(nuevo), "matdef", nuevo.getMaterialDef().getAssetName());
+        if (vistaMat != null && geoAntesDeTex == null) geo.setMaterial(vistaMat);
         avisarPerillas();
+        avisarDefines();
         return true;
     }
 
     private void fallo(Exception ex, String def) {
         Map<String, Object> e = new LinkedHashMap<>(ErrorDeShader.de(ex, volcado, carpetas()));
         e.put("material", def);
-        e.put("msg", ex.getMessage() == null ? ex.toString() : ex.getMessage().trim());
+        String msg = ex.getMessage() == null ? ex.toString() : ex.getMessage().trim();
+        for (Throwable c = ex.getCause(); c != null && c != c.getCause(); c = c.getCause()) // «while loading asset»: la causa dice qué
+            if (c.getMessage() != null && !msg.contains(c.getMessage().trim())) msg += ": " + c.getMessage().trim();
+        e.put("msg", msg);
         Object[] kv = new Object[e.size() * 2];
         int i = 0;
         for (var x : e.entrySet()) { kv[i++] = x.getKey(); kv[i++] = x.getValue(); }
@@ -745,9 +796,17 @@ public final class Motor extends SimpleApplication {
             if (mat != null && mat.getMaterialDef().getAssetName().equals(d)) evento("recargado", "archivos", que);
             return;
         }
+        // un .j3m que cambió en el disco (lo editó alguien): manda el archivo
+        if (material.endsWith(".j3m") && lista.contains(material)) {
+            ponerMaterial(material, new LinkedHashMap<>());
+            evento("releido", "def", material);
+            if (mat != null) evento("recargado", "archivos", que);
+            return;
+        }
         Material nuevo;
+        String j3m = material.endsWith(".j3m") ? material : null; // se rearma desde su .j3md, con las perillas de ahora
         try {
-            nuevo = new Material(assetManager, material);
+            nuevo = new Material(assetManager, mat.getMaterialDef().getAssetName());
             for (MatParam p : mat.getParams()) {
                 if (nuevo.getMaterialDef().getMaterialParam(p.getName()) == null) continue; // la perilla ya no está
                 Object v = p.getValue();
@@ -762,7 +821,7 @@ public final class Motor extends SimpleApplication {
             fallo(ex, material);
             return;
         }
-        if (probar(nuevo)) evento("recargado", "archivos", que);
+        if (probar(nuevo, j3m)) evento("recargado", "archivos", que);
     }
 
     // ---------- las perillas ----------
@@ -829,6 +888,7 @@ public final class Motor extends SimpleApplication {
             o.put("def", valorTexto(p.getValue(), d.texto()));
             o.put("v", valorDe(d.nombre()));
             if (!d.nota().isEmpty()) o.put("nota", d.nota());
+            if (p instanceof com.jme3.material.MatParamTexture mt) o.put("lineal", mt.getColorSpace() == com.jme3.texture.image.ColorSpace.Linear);
             l.add(o);
         }
         evento("perillas", "def", md.getAssetName(), "lista", l);
@@ -950,7 +1010,9 @@ public final class Motor extends SimpleApplication {
             if (m.getMaterialDef().getMaterialParam(k) == null) continue;
             try { ponerParam(m, k, v); } catch (Exception ignored) { }
         }
+        if (deseadoParams != null) deseadoParams.put(k, v); // si se rearma el material (un .j3m que cambió), vuelve con esto
         evento("param", "k", k, "v", valorDe(k));
+        avisarDefines();
         if (tipo == VarType.Texture2D || (mat.getParam(k) != null && mat.getParam(k).getVarType() == VarType.Texture2D)) avisarLectura(k);
     }
 
@@ -1052,20 +1114,30 @@ public final class Motor extends SimpleApplication {
             try { Thread.sleep(50); } catch (InterruptedException ignored) { }
         } else if (girar) yaw += tpf * 0.45f;
         pitch = FastMath.clamp(pitch, -1.45f, 1.45f);
-        dist = FastMath.clamp(dist, radio * 1.5f, radio * 40f); // más cerca, la cámara queda adentro del modelo
+        // más cerca del centro, la cámara queda adentro del modelo; mirando a otro punto (--at) se puede acercar
+        dist = FastMath.clamp(dist, radio * (mira.lengthSquared() > 0 ? 0.02f : 1.5f), radio * 40f);
         float cp = FastMath.cos(pitch);
-        cam.setLocation(new Vector3f(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
-        cam.lookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
-        if (lampara != null) { // la lámpara va con la cámara, un poco arriba, como la del casco
+        cam.setLocation(mira.add(FastMath.sin(yaw) * cp * dist, FastMath.sin(pitch) * dist, FastMath.cos(yaw) * cp * dist));
+        cam.lookAt(mira, Math.abs(pitch) > 1.4f ? new Vector3f(-FastMath.sin(yaw), 0, -FastMath.cos(yaw)) : Vector3f.UNIT_Y);
+        if (orto) {
+            float h = dist * FastMath.tan(20 * FastMath.DEG_TO_RAD), w = h * cam.getWidth() / cam.getHeight();
+            cam.setFrustum(cam.getFrustumNear(), cam.getFrustumFar(), -w, w, h, -h);
+        }
+        boolean movida = luzYaw != null || luzPitch != null || luzEn != null; // ajustada a mano: no se reubica sola
+        if (lampara != null && !movida) { // la lámpara va con la cámara, un poco arriba, como la del casco
             lampara.setPosition(cam.getLocation().add(cam.getUp().mult(0.15f)));
             lampara.setDirection(cam.getDirection());
         }
         if (antorcha != null) { // al costado y adelante de la cámara (si no, al girar queda atrás); titila
-            antorcha.setPosition(cam.getLocation().mult(0.55f).add(cam.getLeft().mult(1.3f)).add(cam.getUp().mult(0.5f)));
+            if (!movida) antorcha.setPosition(cam.getLocation().mult(0.55f).add(cam.getLeft().mult(1.3f)).add(cam.getUp().mult(0.5f)));
             float tt = timer.getTimeInSeconds();
             float f = 0.85f + 0.1f * FastMath.sin(tt * 9.1f) + 0.06f * FastMath.sin(tt * 23.7f + 1.3f) + 0.04f * (FastMath.nextRandomFloat() - 0.5f);
-            antorcha.setColor(new ColorRGBA(1f, 0.55f, 0.2f, 1).mult(2f * f));
+            ColorRGBA base = luzColor != null ? luzColor.clone() : new ColorRGBA(1f, 0.55f, 0.2f, 1);
+            float mx = Math.max(base.r, Math.max(base.g, base.b));
+            float fz = luzFuerza != null ? luzFuerza : 2f;
+            antorcha.setColor(base.mult(mx > 0 ? fz / mx * f : 0f));
         }
+        moverLuz();
         moverMinis(tpf);
         reloj += tpf;
         if (reloj >= 1f && !pausa) {
@@ -1074,6 +1146,311 @@ public final class Motor extends SimpleApplication {
             cuadrosSeg = 0;
             leerMsSeg = 0;
         }
+    }
+
+    // ---------- req003: armar un shader desde cero ----------
+
+    static double r3(float f) { return Math.round(f * 1000) / 1000.0; }
+
+    /** El reloj del g_Time de los shaders: corre, o queda fijo para una foto repetible. */
+    static final class Reloj extends com.jme3.system.NanoTimer {
+        volatile Float fijo;
+        @Override public float getTimeInSeconds() { return fijo != null ? fijo : super.getTimeInSeconds(); }
+    }
+
+    /** El LightMode de la técnica Default del material (cómo recibe las luces de jME). */
+    private static String modoLuz(Material m) {
+        var tds = m.getMaterialDef().getTechniqueDefs("Default");
+        return tds == null || tds.isEmpty() ? "" : tds.get(0).getLightMode().name();
+    }
+
+    /** La luz principal de la que está puesta (la que se ajusta): direccional, puntual o foco. */
+    private com.jme3.light.Light luzPrincipal() {
+        for (var l : luces) if (!(l instanceof AmbientLight)) return l;
+        return null;
+    }
+
+    private void ajustarLuz(JsonObject o) {
+        if (o.has("yaw")) luzYaw = o.get("yaw").getAsFloat();
+        if (o.has("pitch")) luzPitch = o.get("pitch").getAsFloat();
+        if (o.has("fuerza")) luzFuerza = o.get("fuerza").getAsFloat();
+        if (o.has("color")) { luzColor = color(o.get("color").getAsString()); }
+        if (o.has("at")) { var a = o.getAsJsonArray("at"); luzEn = new Vector3f(a.get(0).getAsFloat(), a.get(1).getAsFloat(), a.get(2).getAsFloat()); }
+        if (o.has("sigue")) luzCamara = o.get("sigue").getAsString().equals("camara");
+        if (o.has("entorno")) {
+            entorno = o.get("entorno").getAsBoolean();
+            for (var l : luces) if (l instanceof AmbientLight) l.setEnabled(entorno);
+        }
+        var p = luzPrincipal();
+        if (p == null && (o.has("yaw") || o.has("pitch") || o.has("at"))) {
+            evento("aviso", "msg", "WARNING the light «" + luz + "» has no main light to move (only ambient): use studio, sun, lamp or torch");
+        }
+        if (p != null && (luzColor != null || luzFuerza != null)) {
+            ColorRGBA c = luzColor != null ? luzColor.clone() : p.getColor().clone();
+            if (luzColor != null && luzFuerza == null) c.multLocal(1f);
+            if (luzFuerza != null) { float m = Math.max(c.r, Math.max(c.g, c.b)); if (m > 0) c.multLocal(luzFuerza / m); }
+            c.a = 1;
+            p.setColor(c);
+        }
+        moverLuz();
+        avisarLuces();
+    }
+
+    /** Cada cuadro: la dirección o la posición pedidas; respecto del modelo (quieta) o de la cámara. */
+    private void moverLuz() {
+        var p = luzPrincipal();
+        if (p == null) return;
+        if (luzYaw != null || luzPitch != null) {
+            float y = (luzYaw != null ? luzYaw : 40) * FastMath.DEG_TO_RAD, pi = (luzPitch != null ? luzPitch : 45) * FastMath.DEG_TO_RAD;
+            // de dónde viene la luz (como la cámara: yaw alrededor, pitch arriba); la dirección es hacia el centro
+            Vector3f desde = new Vector3f(FastMath.sin(y) * FastMath.cos(pi), FastMath.sin(pi), FastMath.cos(y) * FastMath.cos(pi));
+            if (luzCamara) desde = cam.getRotation().mult(new Vector3f(-desde.x, desde.y, desde.z));
+            Vector3f dir = desde.negate().normalizeLocal();
+            if (p instanceof DirectionalLight d) d.setDirection(dir);
+            else if (p instanceof com.jme3.light.SpotLight sp) { sp.setDirection(dir); if (luzEn == null) sp.setPosition(mira.add(desde.mult(dist))); }
+            else if (p instanceof com.jme3.light.PointLight pl && luzEn == null) pl.setPosition(mira.add(desde.mult(radio * 1.5f)));
+        }
+        if (luzEn != null) {
+            Vector3f en = luzCamara ? cam.getLocation().add(cam.getRotation().mult(luzEn)) : luzEn.subtract(centro);
+            if (p instanceof com.jme3.light.PointLight pl) pl.setPosition(en);
+            else if (p instanceof com.jme3.light.SpotLight sp) sp.setPosition(en);
+        }
+    }
+
+    /** Qué hay en la escena: cada luz con su tipo, dirección o posición, color e intensidad. */
+    private void avisarLuces() {
+        List<Map<String, Object>> l = new ArrayList<>();
+        for (var x : luces) {
+            Map<String, Object> o = new LinkedHashMap<>();
+            ColorRGBA c = x.getColor();
+            float f = Math.max(c.r, Math.max(c.g, c.b));
+            o.put("tipo", x.getType().name().toLowerCase());
+            if (x instanceof DirectionalLight d) o.put("dir", new double[]{r3(d.getDirection().x), r3(d.getDirection().y), r3(d.getDirection().z)});
+            if (x instanceof com.jme3.light.PointLight pl) {
+                Vector3f q = pl.getPosition().add(centro);
+                o.put("pos", new double[]{r3(q.x), r3(q.y), r3(q.z)});
+                o.put("radio", r3(pl.getRadius()));
+            }
+            if (x instanceof com.jme3.light.SpotLight sp) { o.put("pos", "with the camera"); o.put("dir", "the camera's"); }
+            ColorRGBA s = f > 0 ? c.mult(1 / f).getAsSrgb() : c.getAsSrgb();
+            o.put("color", String.format("#%02x%02x%02x", b8(s.r), b8(s.g), b8(s.b)));
+            o.put("intensidad", r3(f));
+            o.put("encendida", x.isEnabled());
+            l.add(o);
+        }
+        // cuántas le llegan: las prendidas; una puntual, si el modelo está dentro de su alcance
+        int llegan = 0;
+        for (var x : luces) {
+            if (!x.isEnabled()) continue;
+            if (x instanceof com.jme3.light.PointLight pl && pl.getRadius() > 0 && pl.getPosition().distance(Vector3f.ZERO) > pl.getRadius() + radio) continue;
+            llegan++;
+        }
+        evento("luces", "lista", l, "sigue", luzCamara ? "camara" : "modelo", "entorno", entorno, "sonda", false,
+                "yaw", luzYaw, "pitch", luzPitch, "llegan", llegan);
+    }
+
+    /** Los defines prendidos de la técnica Default, para el estado. */
+    private void avisarDefines() {
+        try {
+            var t = mat.getActiveTechnique();
+            if (t == null) return;
+            evento("defines", "lista", defines(t), "glsl", lenguaje(t));
+        } catch (Exception ignored) { }
+    }
+
+    private static List<String> defines(com.jme3.material.Technique t) {
+        List<String> out = new ArrayList<>();
+        var td = t.getDef();
+        var dl = t.getDynamicDefines();
+        String[] ns = td.getDefineNames();
+        VarType[] ts = td.getDefineTypes();
+        for (int i = 0; i < ns.length; i++) {
+            if (!dl.isSet(i)) continue;
+            String v = switch (ts[i]) {
+                case Boolean -> dl.getBoolean(i) ? "" : null;
+                case Int -> String.valueOf(dl.getInt(i));
+                case Float -> String.valueOf(dl.getFloat(i));
+                default -> ""; // una textura: prendido, sin valor
+            };
+            if (v == null) continue;
+            out.add(v.isEmpty() ? ns[i] : ns[i] + "=" + v);
+        }
+        return out;
+    }
+
+    private String lenguaje(com.jme3.material.Technique t) {
+        var sh = t.getDef().getShader(assetManager, renderer.getCaps(), t.getDynamicDefines());
+        for (var src : sh.getSources()) if (src.getType() == com.jme3.shader.Shader.ShaderType.Fragment) return src.getLanguage();
+        return "";
+    }
+
+    /** El shader tal como se compiló: su lenguaje, los defines y el código con los #import adentro. */
+    private String codigoCompilado(String cual) {
+        var t = mat.getActiveTechnique();
+        if (t == null) { precompilar(mat); t = mat.getActiveTechnique(); }
+        var sh = t.getDef().getShader(assetManager, renderer.getCaps(), t.getDynamicDefines());
+        var tipo = cual.startsWith("v") ? com.jme3.shader.Shader.ShaderType.Vertex : com.jme3.shader.Shader.ShaderType.Fragment;
+        for (var src : sh.getSources()) {
+            if (src.getType() != tipo) continue;
+            StringBuilder b = new StringBuilder();
+            b.append("// ").append(tipo == com.jme3.shader.Shader.ShaderType.Vertex ? "vertex" : "fragment").append(" shader of ")
+                    .append(mat.getMaterialDef().getAssetName()).append(" · technique ").append(t.getDef().getName())
+                    .append(" · ").append(src.getLanguage()).append(" · ").append(src.getName()).append('\n');
+            b.append("// defines on: ").append(String.join(" ", defines(t))).append('\n');
+            String[] ls = src.getSource().split("\n", -1);
+            for (int i = 0; i < ls.length; i++) b.append(String.format("%4d  %s%n", i + 1, ls[i]));
+            return b.toString();
+        }
+        return "(no " + cual + " shader)";
+    }
+
+    /** El material como .j3m de jME (req003): todas sus perillas, y cómo se lee cada textura. */
+    private void guardarJ3m(String archivo, String nombre) {
+        try {
+            String n = nombre.isEmpty() ? Path.of(archivo).getFileName().toString().replaceAll("\\.j3m$", "") : nombre;
+            StringBuilder b = new StringBuilder();
+            b.append("Material ").append(n.replaceAll("\\s+", "_")).append(" : ").append(mat.getMaterialDef().getAssetName()).append(" {\n");
+            b.append("    MaterialParameters {\n");
+            List<String> sinJ3m = new ArrayList<>();
+            for (Declarada d : declaradas(mat.getMaterialDef())) {
+                MatParam p = mat.getParam(d.nombre());
+                if (p == null) continue;
+                String v = valorJ3m(p, sinJ3m);
+                if (v != null) b.append("        ").append(d.nombre()).append(" : ").append(v).append('\n');
+            }
+            b.append("    }\n");
+            var rs = mat.getAdditionalRenderState();
+            if (rs.getBlendMode() != com.jme3.material.RenderState.BlendMode.Off || rs.getFaceCullMode() != com.jme3.material.RenderState.FaceCullMode.Back) {
+                b.append("    AdditionalRenderState {\n");
+                if (rs.getBlendMode() != com.jme3.material.RenderState.BlendMode.Off) b.append("        Blend ").append(rs.getBlendMode()).append('\n');
+                if (rs.getFaceCullMode() != com.jme3.material.RenderState.FaceCullMode.Back) b.append("        FaceCull ").append(rs.getFaceCullMode()).append('\n');
+                b.append("    }\n");
+            }
+            b.append("}\n");
+            Path f = Path.of(archivo);
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, b.toString());
+            evento("guardado", "archivo", archivo, "nota", String.join("; ", sinJ3m));
+        } catch (Exception e) {
+            evento("error", "msg", "could not save " + archivo + ": " + e.getMessage());
+        }
+    }
+
+    private String valorJ3m(MatParam p, List<String> sinJ3m) {
+        Object o = p.getValue();
+        if (o == null) return null;
+        if (o instanceof com.jme3.texture.Texture t) {
+            if (t.getKey() == null) return null;
+            String ops = Lectura.texto(t);
+            if (ops.contains("Aniso")) { // el .j3m no tiene anisotropía
+                sinJ3m.add(p.getName() + ": anisotropy is not part of a .j3m (set it in code)");
+                ops = ops.replaceAll("Aniso\\d+ ", "");
+            }
+            String ruta = t.getKey().getName();
+            return ops + (ruta.contains(" ") ? "\"" + ruta + "\"" : ruta);
+        }
+        if (o instanceof ColorRGBA c) return c.r + " " + c.g + " " + c.b + " " + c.a; // lineal, como lo guarda el material
+        return valorTexto(o, "Vector4");
+    }
+
+    /** Qué trae el modelo, por pieza: triángulos, caja, atributos y su rango; y los nodos vacíos con su posición. */
+    private String infoModelo() {
+        StringBuilder b = new StringBuilder();
+        b.append("model: ").append(modelo).append('\n');
+        geo.updateGeometricState();
+        geo.depthFirstTraversal(sp -> {
+            if (sp instanceof Geometry g) {
+                Mesh m = g.getMesh();
+                b.append(String.format(java.util.Locale.ROOT, "piece «%s»: %d triangles, %d vertices", g.getName(), m.getTriangleCount(), m.getVertexCount()));
+                var fm = g.getUserData("material_del_archivo");
+                if (fm != null) b.append(" · material in the file: ").append(String.valueOf(fm));
+                if (g.getWorldBound() instanceof com.jme3.bounding.BoundingBox bb) {
+                    Vector3f mn = bb.getMin(null).addLocal(centro), mx = bb.getMax(null).addLocal(centro);
+                    b.append(String.format(java.util.Locale.ROOT, " · box %.3f..%.3f × %.3f..%.3f × %.3f..%.3f m", mn.x, mx.x, mn.y, mx.y, mn.z, mx.z));
+                }
+                b.append('\n');
+                for (var vb : m.getBufferList()) {
+                    var tp = vb.getBufferType();
+                    if (tp == com.jme3.scene.VertexBuffer.Type.Index) continue;
+                    b.append("    ").append(String.format("%-10s", tp.name())).append(rango(vb)).append('\n');
+                }
+            } else if (sp instanceof Node n && n.getQuantity() == 0 && sp != geo) {
+                Vector3f w = n.getWorldTranslation().add(centro);
+                b.append(String.format(java.util.Locale.ROOT, "empty node «%s» at %.3f %.3f %.3f m%n", n.getName(), w.x, w.y, w.z));
+            }
+        });
+        return b.toString().trim();
+    }
+
+    private static String rango(com.jme3.scene.VertexBuffer vb) {
+        if (!(vb.getData() instanceof java.nio.FloatBuffer fb)) return " (" + vb.getFormat() + ")";
+        int c = vb.getNumComponents();
+        float[] mn = new float[c], mx = new float[c];
+        java.util.Arrays.fill(mn, Float.MAX_VALUE);
+        java.util.Arrays.fill(mx, -Float.MAX_VALUE);
+        int pos = 0, neg = 0;
+        for (int i = 0; i + c - 1 < fb.limit(); i += c) {
+            for (int k = 0; k < c; k++) { float f = fb.get(i + k); mn[k] = Math.min(mn[k], f); mx[k] = Math.max(mx[k], f); }
+            if (c == 4 && vb.getBufferType() == com.jme3.scene.VertexBuffer.Type.Tangent) { if (fb.get(i + 3) >= 0) pos++; else neg++; }
+        }
+        StringBuilder b = new StringBuilder();
+        String ejes = "xyzw";
+        for (int k = 0; k < c; k++) b.append(String.format(java.util.Locale.ROOT, " %c %.3f..%.3f", ejes.charAt(k), mn[k], mx[k]));
+        if (vb.getBufferType() == com.jme3.scene.VertexBuffer.Type.Tangent && c == 4) b.append(String.format(" · w +1: %d, −1: %d", pos, neg));
+        return b.toString();
+    }
+
+    static final List<String> VISTAS = List.of("normal", "tangent", "bitangent", "uv0", "uv1", "color", "color.r", "color.g", "color.b", "wire", "tex");
+
+    /** Una vista de control encima del material, sin tocarlo (req003); «off» vuelve al material. */
+    private void ponerVista(String modo, String k) {
+        if (geoAntesDeTex != null) { // venía de ver una textura plana: vuelve el modelo
+            com.jme3.scene.Spatial plano = geo;
+            geo = geoAntesDeTex;
+            geoAntesDeTex = null;
+            plano.removeFromParent();
+            rootNode.attachChild(geo);
+        }
+        if (modo.equals("off")) {
+            vistaMat = null;
+            vistaModo = "";
+            if (mat != null) geo.setMaterial(mat);
+            evento("vista", "modo", "off");
+            return;
+        }
+        int i = VISTAS.indexOf(modo);
+        if (i < 0) throw new IllegalArgumentException("views: " + String.join(", ", VISTAS) + ", off");
+        Material v = new Material(assetManager, "Taller/Vista.j3md");
+        v.setInt("Modo", i == 9 ? 9 : i == 10 ? 10 : i);
+        v.setFloat("Gamma", 1f);
+        if (modo.equals("wire")) v.getAdditionalRenderState().setWireframe(true);
+        if (modo.equals("tex")) {
+            MatParam p = mat.getParam(k);
+            if (p == null || !(p.getValue() instanceof com.jme3.texture.Texture2D tx))
+                throw new IllegalArgumentException("«" + k + "» is not a texture knob with a texture on it");
+            var copia = (com.jme3.texture.Texture2D) tx.clone(); // con su borde y su filtro; su propia imagen, así no le cambia el espacio de color
+            copia.setImage(tx.getImage().clone());
+            boolean srgb = !(mat.getMaterialDef().getMaterialParam(k) instanceof com.jme3.material.MatParamTexture mt
+                    && mt.getColorSpace() == com.jme3.texture.image.ColorSpace.Linear);
+            v.setTexture("Tex", copia);
+            v.setFloat("Srgb", srgb ? 1f : 0f);
+            // un plano con el UV de -0.5 a 1.5: se ve la textura y también cómo sigue en el borde
+            float ar = tx.getImage().getHeight() > 0 ? (float) tx.getImage().getWidth() / tx.getImage().getHeight() : 1f;
+            float lado = Math.max(0.2f, radio * 1.1f); // del tamaño del modelo: la cámara no se mueve
+            Quad q = new Quad(lado * ar, lado);
+            q.setBuffer(com.jme3.scene.VertexBuffer.Type.TexCoord, 2, new float[]{-0.5f, -0.5f, 1.5f, -0.5f, 1.5f, 1.5f, -0.5f, 1.5f});
+            q.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, desplazar(q, new Vector3f(-lado * ar / 2, -lado / 2, 0)));
+            q.updateBound();
+            Geometry g = new Geometry("textura " + k, q);
+            geoAntesDeTex = geo;
+            geo.removeFromParent();
+            geo = g;
+            rootNode.attachChild(geo);
+        }
+        vistaMat = v;
+        vistaModo = modo.equals("tex") ? "tex " + k : modo;
+        geo.setMaterial(v);
+        evento("vista", "modo", vistaModo);
     }
 
     /** Después del bloom: lee el FrameBuffer y lo deja en la memoria compartida. */
@@ -1170,17 +1547,39 @@ public final class Motor extends SimpleApplication {
                 case "marca" -> marcas.add(o.get("id").getAsLong());
                 case "camara" -> { // absoluta: grados y metros; lo que no viene queda como está
                     if (o.has("yaw")) yaw = o.get("yaw").getAsFloat() * FastMath.DEG_TO_RAD;
-                    if (o.has("pitch")) pitch = FastMath.clamp(o.get("pitch").getAsFloat() * FastMath.DEG_TO_RAD, -1.45f, 1.45f);
-                    if (o.has("dist")) dist = FastMath.clamp(o.get("dist").getAsFloat(), radio * 1.5f, radio * 40f);
+                    if (o.has("pitch")) pitch = FastMath.clamp(o.get("pitch").getAsFloat() * FastMath.DEG_TO_RAD, -1.56f, 1.56f);
+                    if (o.has("at")) {
+                        var a = o.getAsJsonArray("at");
+                        mira.set(a.get(0).getAsFloat(), a.get(1).getAsFloat(), a.get(2).getAsFloat()).subtractLocal(centro);
+                    }
+                    if (o.has("dist")) dist = FastMath.clamp(o.get("dist").getAsFloat(), radio * (mira.lengthSquared() > 0 ? 0.02f : 1.5f), radio * 40f);
+                    if (o.has("orto") && o.get("orto").getAsBoolean() != orto) {
+                        orto = o.get("orto").getAsBoolean();
+                        cam.setParallelProjection(orto);
+                        if (!orto) cam.setFrustumPerspective(40f, (float) cam.getWidth() / cam.getHeight(), Math.max(0.001f, radio * 0.02f), Math.max(200f, radio * 100f));
+                    }
+                    if (o.has("yaw") || o.has("pitch")) girar = false; // una cámara pedida es para quedarse quieta (una foto repetible)
                     avisarCamara();
                 }
                 case "donde" -> avisarCamara();
                 case "bloom" -> ponerBloom(o.has("si") ? o.get("si").getAsBoolean() : null, o.has("fuerza") ? o.get("fuerza").getAsFloat() : null);
+                case "luz_ajuste" -> ajustarLuz(o);
+                case "paneo" -> { // el botón del medio: corre el punto de mira en el plano de la pantalla
+                    float k = dist * 0.0015f;
+                    mira.addLocal(cam.getLeft().mult(o.get("dx").getAsFloat() * k)).addLocal(cam.getUp().mult(o.get("dy").getAsFloat() * k));
+                    avisarCamara();
+                }
+                case "guardar" -> guardarJ3m(o.get("archivo").getAsString(), o.has("nombre") ? o.get("nombre").getAsString() : "");
+                case "tiempo" -> relojShader.fijo = o.has("t") && !o.get("t").isJsonNull() ? o.get("t").getAsFloat() : null;
+                case "info" -> evento("info", "texto", infoModelo());
+                case "vista" -> ponerVista(o.get("modo").getAsString(), o.has("k") ? o.get("k").getAsString() : "");
+                case "codigo" -> evento("codigo", "texto", codigoCompilado(o.has("cual") ? o.get("cual").getAsString() : "frag"));
                 case "salir" -> stop();
                 default -> evento("error", "msg", "no conozco la orden «" + cmd + "»");
             }
         } catch (Exception e) {
-            evento("error", "msg", cmd + ": " + e.getMessage());
+            String donde = e.getStackTrace().length > 0 ? " (" + e.getStackTrace()[0] + ")" : "";
+            evento("error", "msg", cmd + ": " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName() + donde));
         }
     }
 

@@ -77,3 +77,4 @@ En `~/Work/demo-shaders`: `chimu taller model modelos/pared/pared_v1.glb`, mater
   - El aviso sale al poner el modelo, el material o la textura: `WARNING UV0 goes 0.0–3.0 × … and ColorMap stretches its edge: it will smear (knob ColorMap --wrap repeat)`.
   - Probado en una copia de demo-shaders: la pared con `texture2D(m_ColorMap, uv)` directo, sin el `fract`, se ve entera y sin costuras. También probado tras guardar el `.frag` y en las variantes.
 - **Falta:** el punto 3, guardar y abrir un `.j3m`. Las palabras ya son las de jME; falta confirmar la sintaxis contra la 3.10 cuando se haga.
+- **2026-12-14:** guardar y abrir el `.j3m` (el punto 3) llegó con el req003.

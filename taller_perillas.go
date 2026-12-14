@@ -26,7 +26,10 @@ import (
 
 type Perilla struct {
 	K, Tipo, Texto, Def, V, Nota string
+	Lineal                       bool    // una textura -LINEAR (datos); si no, sRGB
 	lo, hi                       float64 // rango de la barra (se agranda si el valor se sale)
+	paso                         float64 // el del comentario del .j3md ([0..1 step 0.01]); 0: libre
+	fijo                         bool    // el rango salió del comentario
 }
 
 // estado de la edición de perillas (en el Taller)
@@ -71,6 +74,7 @@ func (t *Taller) perillasDesde(ev map[string]any) {
 		o, _ := x.(map[string]any)
 		s := func(k string) string { v, _ := o[k].(string); return v }
 		p := &Perilla{K: s("k"), Tipo: s("tipo"), Texto: s("texto"), Def: s("def"), V: s("v"), Nota: s("nota")}
+		p.Lineal, _ = o["lineal"].(bool)
 		p.rango()
 		out = append(out, p)
 	}
@@ -80,6 +84,10 @@ func (t *Taller) perillasDesde(ev map[string]any) {
 
 // rango: hasta dónde llega la barra de un número, según su valor y su valor por defecto.
 func (p *Perilla) rango() {
+	if lo, hi, paso, ok := rangoDeNota(p.Nota); ok { // declarado en el .j3md: // humedad [0..1]
+		p.lo, p.hi, p.paso, p.fijo = lo, hi, paso, true
+		return
+	}
 	base := 0.0
 	for _, s := range append(strings.Fields(p.Def), strings.Fields(p.V)...) {
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
@@ -103,6 +111,9 @@ func (p *Perilla) rango() {
 }
 
 func (p *Perilla) agrandar(v float64) {
+	if p.fijo { // el rango lo declaró el .j3md
+		return
+	}
 	if v > p.hi {
 		p.hi = v * 1.25
 	}
@@ -193,6 +204,11 @@ func (a *App) tallerParam(k, v string, anotar bool) {
 	t.enviar(map[string]any{"cmd": "param", "k": k, "v": v})
 	if anotar {
 		t.anotarParam(k, v)
+		if p := t.perilla(k); p != nil {
+			if w := avisoEspacioDeColor(p, leerLectura(v).Ruta); w != "" {
+				t.anotar(w)
+			}
+		}
 	}
 }
 
@@ -286,8 +302,15 @@ func (a *App) filaPerilla(p *Perilla, r rl.Rectangle, y float32, dentro bool) fl
 		if p.V == "" && p.Def == "" {
 			c = tenue
 		}
-		a.fUIc.Texto(p.K, r.X, y, c)
+		nombre := p.K
+		if t.sinGuardar(p) { // cambió desde que se abrió o guardó el .j3m
+			nombre += " *"
+		}
+		a.fUIc.Texto(nombre, r.X, y, c)
 		tipo := strings.ToLower(p.Texto)
+		if p.Tipo == "Texture2D" {
+			tipo += map[bool]string{true: " · linear", false: " · sRGB"}[p.Lineal]
+		}
 		if l := t.lg.liga; l != nil && l.Params[p.K] != "" { // ligada: la clave del JSON
 			tipo = "← " + l.Params[p.K] + " · " + tipo
 		}
@@ -388,6 +411,12 @@ func (a *App) barraNumero(p *Perilla, r rl.Rectangle, i int, clic bool) {
 			nv := e.arrV0 + float64(dx)*esc
 			if entero {
 				nv = math.Round(nv)
+			}
+			if p.fijo { // el rango y el paso del comentario del .j3md
+				if p.paso > 0 {
+					nv = p.lo + math.Round((nv-p.lo)/p.paso)*p.paso
+				}
+				nv = math.Max(p.lo, math.Min(p.hi, nv))
 			}
 			txt := fmtNum(nv, p.lo, p.hi, entero)
 			if txt != fmtNum(v, p.lo, p.hi, entero) || p.V == "" {

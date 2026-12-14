@@ -173,7 +173,9 @@ func medirCLI(args []string) int {
 			return falla(err.Error())
 		}
 		if a.Bounds().Size() != b.Bounds().Size() {
-			return falla(fmt.Sprintf("the photos have different sizes (%v and %v)", a.Bounds().Size(), b.Bounds().Size()))
+			return falla(fmt.Sprintf("the photos have different sizes (A %d×%d, B %d×%d): a lab photo takes the size of the view, "+
+				"which changes with the window and the tab. Take both with the same size: chimu taller photo FILE.png --size 1280x720",
+				a.Bounds().Dx(), a.Bounds().Dy(), b.Bounds().Dx(), b.Bounds().Dy()))
 		}
 		z, err := zonaDe(a.Bounds(), args[3:])
 		if err != nil {

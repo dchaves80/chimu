@@ -123,6 +123,28 @@ type Taller struct {
 	lz      estadoLienzo // el lienzo de nodos (taller_lienzo.go)
 	pend    map[int64]*pendienteTaller
 	cam     map[string]any // la cámara, como la contó el motor
+	// req003 (taller_sesion.go)
+	sesionPend    *sesionTaller // la sesión anterior: lo que va por orden cuando el motor está listo
+	sesionLista   bool          // ya se volvió a ella: desde ahora se guarda
+	sesionCuando  time.Time
+	sesionTexto   string
+	camaras       map[string]map[string]any // las vistas con nombre
+	luzAj         map[string]any            // la luz ajustada a mano (yaw, pitch, color…)
+	lucesTxt      []string                  // qué es cada luz, como la contó el motor
+	luzSigue      string
+	arrBoton      rl.MouseButton    // con qué se arrastra la vista: izquierdo gira, medio corre, Ctrl+izquierdo mueve la luz (-1)
+	llegan        int               // cuántas luces le llegan al material
+	entorno       bool              // la luz ambiente (--env)
+	modoLuz       string            // el LightMode de la técnica del material
+	defines       []string          // los defines prendidos
+	glsl          string            // la versión de GLSL que eligió jME
+	vista         string            // una vista de control encima del material ("" = el material)
+	guardado      map[string]string // las perillas como están en el .j3m abierto o guardado
+	guardadoPend  bool              // se abrió un .j3m: sus perillas, cuando lleguen, son lo guardado
+	sesionCambios map[string]string // las perillas del .j3m que la sesión anterior dejó sin guardar
+	guardaActor   string            // quién pidió guardar el .j3m (la respuesta del motor llega después)
+	j3m           string            // el .j3m de lo que se ve: el abierto o el último guardado
+	extra         []string          // lo que el motor contestó para la orden en curso (info, código)
 }
 
 // motorTaller: taller/motor/motor.sh, al lado del binario de Chimu (o de la carpeta actual).
@@ -152,6 +174,9 @@ func materialesDe(m ModuloJME) []string {
 func nombreMaterial(m string) string {
 	if m == talLighting {
 		return "LIGHTING (jME)"
+	}
+	if strings.HasSuffix(m, ".j3m") {
+		return mayus(strings.TrimSuffix(filepath.Base(m), ".j3m")) + " (.j3m)"
 	}
 	return mayus(strings.TrimSuffix(filepath.Base(m), ".j3md"))
 }
@@ -187,8 +212,9 @@ func (a *App) arrancarTaller(mostrar bool, actor string) {
 		t.raiz = p
 	}
 	t.mods = modulosJME(t.raiz)
+	ses := leerSesion(t.raiz) // req003: vuelve a donde estaba
 	for _, m := range t.mods {
-		if m.Dir == a.talModulo { // el que eligió la última vez
+		if m.Dir == a.talModulo || (a.talModulo == "" && ses != nil && filepath.ToSlash(rel(t.raiz, m.Dir)) == ses.Modulo) { // el que eligió la última vez
 			t.mod = m
 		}
 	}
@@ -204,6 +230,13 @@ func (a *App) arrancarTaller(mostrar bool, actor string) {
 			if mt == "MatDefs/Gema.j3md" {
 				t.material = mt
 			}
+		}
+	}
+	sesParams, conSesion := t.volverASesion(ses)
+	if conSesion {
+		t.sesionPend = ses
+		if strings.HasSuffix(t.material, ".j3m") {
+			t.sesionCambios = sesParams
 		}
 	}
 	t.jme = t.mod.Version
@@ -240,7 +273,11 @@ func (a *App) arrancarTaller(mostrar bool, actor string) {
 	}
 	if t.material != talLighting {
 		args = append(args, "--material", t.material)
-		for k, v := range talMuestras[t.material] {
+		ps := talMuestras[t.material]
+		if conSesion {
+			ps = sesParams
+		}
+		for k, v := range ps {
 			args = append(args, "--param", k+"="+v)
 		}
 	}
@@ -384,6 +421,7 @@ func (a *App) pasoTaller(dt float32) {
 	if t == nil {
 		return
 	}
+	defer a.guardarSesion()
 	for {
 		var ev map[string]any
 		select {
@@ -429,6 +467,7 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 			t.jme = v
 		}
 		t.anotar(fmt.Sprintf("engine ready (%s, jME %s) in %.1f s", strings.ToUpper(t.renderer), t.jme, time.Since(t.desde).Seconds()))
+		a.sesionAlEstarListo()
 		if !a.vistaTal {
 			t.enviar(map[string]any{"cmd": "pausa", "si": true})
 		}
@@ -449,20 +488,79 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 	case "marca":
 		a.marcaTaller(t, int64(f("id")))
 	case "camara":
-		t.cam = map[string]any{"yaw": ev["yaw"], "pitch": ev["pitch"], "dist": ev["dist"]}
+		t.cam = map[string]any{"yaw": ev["yaw"], "pitch": ev["pitch"], "dist": ev["dist"], "at": ev["at"], "orto": ev["orto"]}
+		if g, ok := ev["girar"].(bool); ok {
+			t.girar = g
+		}
+	case "luces":
+		t.lucesDesde(ev)
+	case "defines":
+		t.defines = nil
+		for _, x := range listaDe(ev["lista"]) {
+			t.defines = append(t.defines, fmt.Sprint(x))
+		}
+		t.glsl = s("glsl")
+	case "vista":
+		t.vista = s("modo")
+		if t.vista == "off" {
+			t.vista = ""
+		}
+		if strings.HasPrefix(t.vista, "tex ") {
+			t.anotar("the view shows " + strings.TrimPrefix(t.vista, "tex ") + " flat, UV −0.5 to 1.5 (its edge reading shows around it), " +
+				"as the numbers the shader gets: an sRGB knob gets them linearized, so a color texture looks darker than its file")
+		} else if t.vista != "" {
+			t.anotar("the view shows the mesh's " + t.vista + " as color (values as they are; −1..1 vectors as 0..1)")
+		}
+	case "info", "codigo":
+		t.extra = append(t.extra, s("texto"))
+	case "guardado":
+		quien := t.guardaActor
+		if quien == "" {
+			quien = t.yo()
+		}
+		t.anotar(quien + ": saved " + rel(t.raiz, s("archivo")))
+		for _, r := range t.mod.Recursos {
+			if x := rel(r, s("archivo")); !strings.HasPrefix(x, "..") {
+				t.j3m = filepath.ToSlash(x)
+			}
+		}
+		if n := s("nota"); n != "" {
+			t.anotar("WARNING " + n)
+		}
+		t.marcarGuardado()
+		t.releerProyecto()
 	case "bloom":
 		t.bloomSi, _ = ev["si"].(bool)
 		t.bloomF = f("fuerza")
 	case "material":
+		if d := s("def"); strings.HasSuffix(d, ".j3m") && (d != t.j3m || t.guardado == nil) {
+			t.j3m, t.guardadoPend = d, true // un .j3m recién abierto: lo que traen sus perillas (que llegan ahora) es lo guardado
+		} else if d != t.material && !strings.HasSuffix(d, ".j3m") { // otro material: lo guardado era del anterior
+			t.guardado, t.j3m = nil, ""
+		}
 		t.material = s("def")
 		usa, _ := ev["luces"].(bool)
 		t.sinLuces = !usa
+		if m := s("modo_luz"); m != "" {
+			t.modoLuz = m
+		}
 		if t.material == t.pedido { // si es el de luces porque el pedido no compiló, el error sigue a la vista
 			t.msg, t.codigo = "", ""
 		}
 		t.anotar("material compiled: " + nombreMaterial(t.material))
+	case "releido": // el .j3m cambió en el disco: lo que trae es lo guardado
+		t.marcarGuardado()
+		t.anotar("the .j3m changed on disk: back to what it says")
 	case "perillas":
 		t.perillasDesde(ev)
+		if t.guardadoPend {
+			t.guardadoPend = false
+			t.marcarGuardado()
+			for k := range t.sesionCambios { // lo que la sesión trajo sin guardar sigue sin guardar
+				delete(t.guardado, k)
+			}
+			t.sesionCambios = nil
+		}
 		if s("def") == t.material {
 			a.ligarMaterial()
 		}
@@ -697,7 +795,7 @@ func (a *App) tallerLuz(l string) {
 	if t == nil || l == t.luz {
 		return
 	}
-	t.luz = l
+	t.luz, t.luzAj = l, nil
 	t.enviar(map[string]any{"cmd": "luz", "nombre": l})
 	t.anotar(t.yo() + ": light → " + talNombreLuz[l])
 }
@@ -938,20 +1036,51 @@ func (a *App) vistaTaller(r rl.Rectangle) {
 	p := rl.GetMousePosition()
 	if rl.CheckCollisionPointRec(p, r) && !t.per.bloqueo && t.per.popK == "" {
 		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
-			t.arrastre = &p
+			t.arrastre, t.arrBoton = &p, rl.MouseButtonLeft
+			if rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl) { // Ctrl+arrastrar: la luz
+				t.arrBoton = -1
+			}
+		}
+		if rl.IsMouseButtonPressed(rl.MouseButtonMiddle) { // el botón del medio: corre el punto de mira
+			t.arrastre, t.arrBoton = &p, rl.MouseButtonMiddle
 		}
 		if w := rl.GetMouseWheelMove(); w != 0 {
 			t.enviar(map[string]any{"cmd": "zoom", "f": math.Pow(0.9, float64(w))})
 		}
 	}
 	if t.arrastre != nil {
-		if !rl.IsMouseButtonDown(rl.MouseButtonLeft) {
+		boton := t.arrBoton
+		if boton < 0 {
+			boton = rl.MouseButtonLeft
+		}
+		if !rl.IsMouseButtonDown(boton) {
 			t.arrastre = nil
+			if t.arrBoton < 0 && t.luzAj != nil {
+				t.anotar(fmt.Sprintf("%s: light → yaw %.0f° pitch %.0f°", t.yo(), t.luzAj["yaw"], t.luzAj["pitch"]))
+			}
 		} else if d := rl.Vector2Subtract(p, *t.arrastre); d.X != 0 || d.Y != 0 {
 			if t.girar {
 				a.tallerGirar(false) // agarrarlo lo frena
 			}
-			t.enviar(map[string]any{"cmd": "orbita", "dx": -d.X * 0.008, "dy": d.Y * 0.008})
+			switch t.arrBoton {
+			case rl.MouseButtonMiddle:
+				t.enviar(map[string]any{"cmd": "paneo", "dx": d.X, "dy": d.Y})
+			case -1: // la luz: de dónde viene, en grados
+				if t.luzAj == nil {
+					t.luzAj = map[string]any{}
+				}
+				yaw, _ := t.luzAj["yaw"].(float64)
+				pitch, ok := t.luzAj["pitch"].(float64)
+				if !ok {
+					yaw, pitch = 40, 45
+				}
+				yaw = math.Mod(yaw-float64(d.X)*0.5, 360)
+				pitch = math.Max(-89, math.Min(89, pitch+float64(d.Y)*0.5))
+				t.luzAj["yaw"], t.luzAj["pitch"] = yaw, pitch
+				t.enviar(map[string]any{"cmd": "luz_ajuste", "yaw": yaw, "pitch": pitch})
+			default:
+				t.enviar(map[string]any{"cmd": "orbita", "dx": -d.X * 0.008, "dy": d.Y * 0.008})
+			}
 			t.arrastre = &p
 		}
 	}

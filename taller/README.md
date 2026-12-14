@@ -122,7 +122,8 @@ Cómo se ve (lo que David quería desde el principio, 2026-12-14):
 **Cuándo está:** David arma el brillo de una gema con nodos, sin escribir GLSL, y el juego lo carga como cualquier otro material.
 
 ### Pedidos de los equipos
-- [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. Falta: guardar y abrir un `.j3m`.
+- [x] **req002, cómo se lee cada textura** (lo pidió Shaders, de demo-shaders): `--wrap`, `--filter` y `--aniso` en la perilla, botones en el panel, se ve en el estado, vuelve al recargar, y el aviso cuando el UV sale de 0–1. El `.j3m` llegó con el req003.
+- [x] **req003, armar un shader desde cero** (Shaders, de demo-shaders): el material como `.j3m` y la sesión recordada en `taller/sesion.json`; las luces a la vista y regulables (de dónde viene, color, intensidad, posición, con el modelo o con la cámara, la ambiente); fotos de tamaño fijo y con el tiempo quieto; cámara con punto de mira, vistas rápidas, sin perspectiva y con nombre; `model --info`; vistas de control (normales, tangentes, UV, color de vértice, alambre, una textura plana); releer el proyecto; el shader compilado con sus defines; el rango de una perilla en su comentario y el espacio de color de cada textura.
 
 ### Etapa 4 · Comparar
 - Variantes una al lado de la otra (mismo modelo, otras perillas o shaders), o A/B con una tecla.

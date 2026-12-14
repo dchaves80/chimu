@@ -121,6 +121,12 @@ func matsDe(recursos []string) ([]string, time.Time) {
 				return nil
 			}
 			switch strings.ToLower(filepath.Ext(p)) {
+			case ".j3m": // un material guardado (req003)
+				k := filepath.ToSlash(rel(r, p))
+				if !visto[k] {
+					visto[k] = true
+					mats = append(mats, k)
+				}
 			case ".j3md":
 				k := filepath.ToSlash(rel(r, p))
 				if !visto[k] {
