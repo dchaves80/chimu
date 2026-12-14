@@ -68,6 +68,7 @@ type Taller struct {
 	mats     []string     // .j3md del módulo, más Lighting de jME
 	modPop   bool         // la lista de módulos, abierta
 	lm       listaModelos // la lista de modelos del proyecto
+	lg       estadoLiga   // las perillas ligadas a un JSON del juego
 	modX     float32
 	modY     float32
 	material string
@@ -360,6 +361,7 @@ func (a *App) pasoTaller(dt float32) {
 	if t.relojSeg >= 1 {
 		t.fpsVista, t.vistas, t.relojSeg = t.vistas, 0, t.relojSeg-1
 	}
+	a.pasoLiga(dt)
 	if t.mem != nil && a.vistaTal {
 		t.leerCuadro()
 	}
@@ -387,6 +389,14 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.fpsMotor, t.leerMs = int(f("fps")), f("leer_ms")
 	case "modelo":
 		t.modelo = s("nombre")
+		if l := t.lg.liga; l != nil && l.Grupo != "" { // gema_oro.glb → la variante oro
+			for _, v := range t.lg.variantes {
+				if v != t.lg.variante && strings.Contains(normal(filepath.Base(t.modelo)), normal(v)) {
+					a.elegirVariante(v, true)
+					break
+				}
+			}
+		}
 	case "luz":
 		t.luz = s("nombre")
 	case "bloom":
@@ -402,6 +412,9 @@ func (a *App) eventoTaller(t *Taller, ev map[string]any) {
 		t.anotar("material compiled: " + nombreMaterial(t.material))
 	case "perillas":
 		t.perillasDesde(ev)
+		if s("def") == t.material {
+			a.ligarMaterial()
+		}
 	case "param":
 		k := s("k")
 		e := &t.per
@@ -668,6 +681,9 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 	a.antesDelPanel()
 	a.antesDeModulos()
 	a.antesDeListaModelos()
+	vx0, vy0 := m+izqW+20, cuerpoY+330 // la lista de variantes, al lado del panel
+	a.antesDeVariantes(vx0, vy0)
+	defer a.dibujarVariantes(vx0, vy0)
 	defer a.dibujarModulos()
 	defer a.dibujarListaModelos()
 	defer a.dibujarSelector() // encima de todo
@@ -703,7 +719,8 @@ func (a *App) cuadroTaller(W, H, top, pie float32) {
 			a.tallerGirar(!t.girar)
 		}
 		a.chipModeloProyecto(in.X, y+60, in.Width)
-		y += 100
+		a.filaLiga(in.X, y+100, in.Width)
+		y += 140
 		rl.DrawRectangle(int32(in.X), int32(y), int32(in.Width), 1, rl.Color{0xb0, 0x6c, 0xff, 70})
 		y += 10
 		a.fUIc.Texto("KNOBS", in.X, y, tenue)

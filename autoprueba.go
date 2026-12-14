@@ -212,6 +212,16 @@ func (a *App) diag(args []string) string {
 		case "modelos": // diag taller modelos [filtro]: abre la lista de modelos del proyecto
 			a.abrirListaModelos(440, 280)
 			a.tal.lm.filtro = strings.Join(args[2:], " ")
+		case "ligar": // diag taller ligar si|no: liga el material a la mejor propuesta, o lo desliga
+			if args[2] == "no" {
+				a.desligar()
+			} else if len(a.tal.lg.prop) > 0 {
+				a.ligar(a.tal.lg.prop[0])
+			} else {
+				return "error: nothing to bind"
+			}
+		case "variante": // diag taller variante V
+			a.elegirVariante(args[2], false)
 		case "luz": // diag taller luz estudio|oscuro|lampara|antorcha|sol
 			a.tallerLuz(args[2])
 		case "bloom": // diag taller bloom si|no
@@ -229,7 +239,7 @@ func (a *App) diag(args []string) string {
 			}
 			return "error: no module " + args[2]
 		default:
-			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K [filtro] | modulo NOMBRE|lista | luz L | bloom si|no | modelos [filtro]"
+			return "error: diag taller modelo X | material M | girar si|no | param K [V] | selector K [filtro] | modulo NOMBRE|lista | luz L | bloom si|no | modelos [filtro] | ligar si|no | variante V"
 		}
 		return "ok"
 	case "scroll":

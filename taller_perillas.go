@@ -197,6 +197,7 @@ func (a *App) tallerParam(k, v string, anotar bool) {
 }
 
 func (t *Taller) anotarParam(k, v string) {
+	t.guardarEnLiga(k, v) // si está ligada a un JSON del juego, se guarda ahí
 	if v == "" {
 		v = "none"
 	}
@@ -286,6 +287,9 @@ func (a *App) filaPerilla(p *Perilla, r rl.Rectangle, y float32, dentro bool) fl
 		}
 		a.fUIc.Texto(p.K, r.X, y, c)
 		tipo := strings.ToLower(p.Texto)
+		if l := t.lg.liga; l != nil && l.Params[p.K] != "" { // ligada: la clave del JSON
+			tipo = "← " + l.Params[p.K] + " · " + tipo
+		}
 		a.fUIc.Texto(tipo, r.X+r.Width-a.fUIc.Medir(tipo), y, rl.Color{0x7a, 0x70, 0x8c, 150})
 	}
 	y += 23
