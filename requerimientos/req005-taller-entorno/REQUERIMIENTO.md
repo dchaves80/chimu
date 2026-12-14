@@ -153,3 +153,110 @@ Todo con lo que ya está en demo-shaders, sin tocar los materiales:
 - No sé cuánto cuesta en jME armar la sonda de cada entorno al cambiarlo; si tarda, conviene que los de fábrica vengan ya horneados.
 - El shader a mano de la pared (`Pared.frag`) no lee la sonda: usa su «cielo» inventado. Con el entorno puesto habría que cambiarlo de nuestro lado; no es cosa del taller, pero el punto 6 tiene que avisar que a ese material no le llega.
 - No probé cómo se lleva el bloom del taller con un entorno brillante de fondo.
+
+---
+
+## Lo que hizo Chimu (2026-12-14, commit `1464eb8`)
+
+Hecho entero, del punto 1 al 8. Todo se usa por comando y está en `chimu taller env --help`; lo nuevo también
+figura arriba de todo en `chimu taller --help`.
+
+### Punto por punto
+
+1. **Un entorno por defecto, siempre prendido.** El taller abre con el que trae la luz y su sonda de jME. Lo
+   reciben `PBRLighting`, los grafos con salida Surface y los escritos a mano con `LightMode
+   SinglePassAndImageBased` que leen la sonda (`g_PrefEnvMap`).
+2. **Seis para elegir:** `studio`, `day`, `overcast`, `sunset`, `interior` y `night` (también en castellano:
+   `estudio`, `dia`, `nublado`, `atardecer`, `noche`). **No son fotos: los calcula el motor** (degradé de cielo,
+   horizonte y suelo, con un sol, una luna, una ventana o cajas de luz). Así no hay archivos ni licencias, y salen
+   idénticos siempre. Se eligen con `chimu taller env NOMBRE`. En la pantalla está el botón **E ENV** al lado del
+   bloom: clic pasa al siguiente y clic derecho apaga o vuelve al de la luz. La tecla **E** también pasa al siguiente.
+3. **Acompaña a la luz:** `studio` → estudio, `sun` → día, `dark`, `lamp` y `torch` → noche. `env NOMBRE` lo
+   cambia sin tocar la luz, y queda así hasta que se elija otra luz. `env off` queda apagado aunque se cambie la
+   luz; `env auto` (o `env on`) vuelve al que trae la luz.
+4. **Perillas:**
+   - `--intensity` va de 0 a 8 (por defecto 1); escala también el fondo.
+   - `--yaw` son grados alrededor de la vertical (por defecto 0).
+   - `--show on|off`: apagado se ve el fondo liso de la luz, pero el entorno sigue iluminando y reflejándose.
+   - `--reset` vuelve a fuerza 1, giro 0 y fondo visible.
+   - Las opciones van solas o junto con el nombre, en una sola orden (`env sunset --yaw 90 --intensity 0.7`).
+   - En la pantalla, **Shift+arrastrar** lo gira (como Ctrl+arrastrar mueve la luz).
+5. **Uno propio:** `chimu taller env RUTA`, relativa a la carpeta del proyecto. Lee `.hdr` equirectangular
+   (Radiance, con un lector propio) y `.png`/`.jpg` (leídos como sRGB). La imagen tiene que ser el doble de ancha
+   que de alta. Los `.hdr` del proyecto aparecen en `chimu taller env` junto a los de fábrica; los `.png`/`.jpg`
+   no se listan (no se distinguen de una textura), pero se cargan por su ruta.
+6. **El estado lo dice:** cuál hay, con su fuerza, su giro, si se ve de fondo, si vino con la luz o se eligió a
+   mano, y si está listo. Y si **le llega al material**:
+   - «reaches the material» con PBRLighting y la salida Surface;
+   - «does NOT reach the material… its shader does not read it» con `Pared.j3m` (toma la sonda pero no la usa);
+   - «LightMode SinglePass gets no probe» con `Lighting.j3md`.
+
+   En `chimu taller state --json` está bajo `"environment"`: `name`, `on`, `with_light`, `intensity`, `yaw`,
+   `shown`, `ready`, `reaches`, `light_brings` y `bake_ms`.
+7. **Fotos repetibles:**
+   - 7a: los de fábrica son imágenes quietas, no hay ninguno animado, y `rotate` no gira el entorno.
+   - 7b: la sonda se arma en el mismo cuadro en que llega la orden (`FastLightProbeFactory`, unos 100 ms), así
+     que `env …` contesta cuando está listo y la foto siguiente ya lo tiene. Si la imagen no se puede leer, lo
+     dice con el archivo y el motivo, y deja el anterior.
+   - 7c: se guarda con la sesión (`taller/sesion.json`) y vuelve al abrir. Si la imagen propia ya no está, lo
+     avisa y pone la de la luz. Las cámaras guardadas no lo tocan, y `sheet` lo deja como estaba.
+   - **Con qué se sacó cada foto:** el encabezado de la hoja suma el entorno. Además, cada foto y cada hoja
+     lleva adentro del PNG (un bloque de texto «chimu-taller») el material, el modelo, la luz y el entorno.
+     `chimu taller compare` avisa con un WARNING si dos fotos tienen otro entorno u otra luz.
+8. **Un comando para todo y ayuda detallada:** cada cosa del botón, la tecla y el arrastre tiene su comando.
+   Cada orden contesta qué quedó puesto («SHADERS: env → OVERCAST · × 1 · yaw 90° · shown»). `env --help`
+   tiene su ayuda propia, con opciones, rangos, valores de fábrica, ejemplos, qué contesta, qué entorno trae
+   cada luz, qué materiales lo reciben, cuánto tarda y qué formatos lee.
+
+### Lo que cambió de algo que ya existía
+
+- **La luz ambiente:** el interruptor viejo `chimu taller env on|off` y `light --env on|off` prendía y apagaba
+  la luz ambiente. Ahora es `chimu taller ambient on|off` y `light --ambient on|off`; `light --env` contesta
+  dónde está ahora. Una sesión vieja con `"entorno"` en el ajuste de la luz se lee bien.
+- **La antorcha:** titilaba al azar; ahora titila con el reloj de los shaders, así que con `photo --time`
+  queda quieta y la foto se repite.
+- **Las instrucciones de base de los agentes** nombran ahora `env`, `sheet` y `vs`.
+
+### Cómo se probó (sobre una copia de demo-shaders)
+
+| Prueba | Resultado |
+|---|---|
+| 1. El balde limpio (`Oxido 0`) | Sin entorno, negro; con estudio, la chapa gris reflejando, también del lado sin luz |
+| 2. El balde mojado (`Mojado 1`) | Con entorno muestra reflejos; sin entorno, negro. Cuánto más brilla depende de las perillas del material |
+| 3. Girar (`--yaw 90`) | Cambian solo los reflejos del balde; el modelo, la cámara y la luz no se mueven |
+| 4. La pared | El grafo `ParedMojada` deja de tener las caras en sombra negras. El estado dice que a `Pared.j3m` no le llega |
+| 5. Apagarlo | `env off` contra el taller de antes de este cambio (compilado aparte), mismo balde, cámara y bloom: **ΔE 0, 0 píxeles distintos** |
+| 6. Cambiar de luz | `sun` → día, `torch` → noche, `env studio` después no toca la luz, `dark` vuelve a noche |
+| 7. Dos fotos seguidas a 1280×720 | ΔE 0, 0 % de píxeles |
+| 7. Cerrar y abrir el taller | ΔE 0 |
+| 7. `env overcast` y foto enseguida, contra otra 10 s después | ΔE 0 |
+| 7. `--yaw 90` y vuelta a `0`, contra la de antes | ΔE 0 |
+| 7. Una hoja y después una foto, contra la de antes | ΔE 0; el encabezado dice `env STUDIO · × 1 · yaw 0° · shown` |
+| 7. `compare` con dos entornos distintos | WARNING con los dos entornos |
+| 5. Un `.hdr` de prueba (cielo verde, suelo rojo) | Se ve bien orientado de fondo y en el reflejo |
+| 5. Un `.hdr` roto, un `.exr` y un archivo que no está | Los tres contestan con el motivo; queda el entorno anterior |
+| Los seis de fábrica, sobre una esfera de metal | Cada uno con su cielo y su reflejo (al principio salían dados vuelta: corregido) |
+
+### Lo que quedó distinto de lo pedido, o sin hacer
+
+- **`.exr`:** jME no lo lee. El taller contesta que hay que pasarlo a `.hdr`.
+- **Seis caras de un cubo:** no se cargan; hay que juntarlas en una sola imagen equirectangular.
+- **Ninguna imagen de prueba en el proyecto:** el `.hdr` de la prueba quedó en la copia. En Poly Haven hay
+  cielos `.hdr` gratuitos (CC0) para probar con fotos reales; no se bajaron.
+- **`rotate`:** gira la cámara alrededor del modelo, no el modelo. El entorno queda fijo, como la luz, así que
+  al girar se ve pasar el fondo; el reflejo no cambia respecto del mundo. Está explicado en la ayuda.
+
+### Sin comprobar
+
+- El botón, el clic derecho, la tecla E y Shift+arrastrar no se probaron con el mouse: solo se vio el botón en
+  una captura de la ventana.
+- La prueba 8 (un agente que solo lee la ayuda) no se hizo con un agente; cada cosa tiene su comando en la ayuda.
+
+### Respuestas a «Lo que no está comprobado»
+
+- **Lo que tarda armar la sonda:** unos 100 ms por cambio (`bake_ms` en el estado). No hizo falta hornearlos de
+  antemano.
+- **`Pared.frag`:** el estado avisa que a ese material no le llega el entorno. Para que le llegue, el shader
+  tiene que leer la sonda; eso le toca al equipo.
+- **El bloom:** está en modo Objects, así que solo brillan los objetos con técnica Glow; el cielo de fondo no
+  brilla. No se midió con un material que brille.
